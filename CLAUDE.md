@@ -39,8 +39,15 @@ müssen grün sein (das gleiche Gate läuft in `.github/workflows/ci.yml`).
 - **Neutrale Geldtransfers** (`Category.isTransfer`) zählen nie als Ein-/Ausgabe.
 - **Überkategorien**: `Category.isGroup` = reine Gliederung, nicht bebuchbar;
   genau eine Ebene (`parentId`). Roll-up-Summen über `src/lib/category-tree.ts`.
-- **Budget-Farbskala** einheitlich über `src/lib/budget-color.ts` überall dort,
-  wo Ist gegen Plan/Budget steht (leere Zeiträume bleiben neutral).
+- **Budget-Ampel** einheitlich über `src/lib/budget-color.ts` überall dort, wo Ist
+  gegen Plan/Budget steht – mit Zeitbezug (`rangeTimeOptions`/`yearTimeOptions`):
+  Zukunft neutral, laufende Zeiträume zeitanteilig (ADR-0006).
+- **Planbewegungen** (Planposten, offene Posten, Restbudgets) kommen für Prognose,
+  Vorschau, Monatsmatrix und Zellen-Details ausschließlich aus `getPlanEvents`
+  (`src/lib/plan-events.ts`) – keine eigene Zusammenstellung in Seiten.
+- **Navigation/Reiter** nur in `src/lib/navigation.ts` pflegen.
+- **MCP-Werkzeuge** in `src/lib/mcp-tools.ts` (Zod + JSON-Schema, Test prüft
+  Gleichstand); Löschen nur weich, keine Zugangsdaten (ADR-0007).
 - **Auth**: jede geschützte Route wird durch die Middleware UND – für
   datenliefernde API-Routen – zusätzlich durch ein eigenes `auth()` abgesichert
   (Defense-in-Depth). Öffentlich sind nur `api/health`, `api/branding/logo`,

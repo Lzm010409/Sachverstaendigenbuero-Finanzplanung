@@ -12,11 +12,11 @@
 
 export type BudgetLevel = "gut" | "neutral" | "knapp" | "schlecht";
 
-/** Hintergrundfarben je Stufe (Tailwind emerald-50 / amber-100 / red-100). */
+/** Hintergrundfarben je Stufe = Projekt-Tokens emerald-50 / amber-100 / red-100 (tailwind.config.ts). */
 export const AMPEL: Record<Exclude<BudgetLevel, "neutral">, string> = {
-  gut: "#ecfdf5",
-  knapp: "#fef3c7",
-  schlecht: "#fee2e2",
+  gut: "#e7f7f1",
+  knapp: "#fff3cd",
+  schlecht: "#fae1d8",
 };
 
 export interface BudgetTimeOptions {

@@ -1,12 +1,16 @@
 # --- Dependencies ---
-FROM node:22-alpine AS deps
+# Alpine-Version fest gepinnt: `node:22-alpine` wanderte im Dez. 2026 auf Alpine
+# 3.25, das kein postgresql16-client mehr hat (Build brach ab). 3.24 hält den
+# Client passend zur Prod-Datenbank (postgres:16). Bei Wechsel auf neueres Alpine
+# den Postgres-Client mitziehen.
+FROM node:22-alpine3.24 AS deps
 WORKDIR /app
 RUN apk add --no-cache libc6-compat openssl
 COPY package.json package-lock.json* ./
 RUN npm ci
 
 # --- Build ---
-FROM node:22-alpine AS builder
+FROM node:22-alpine3.24 AS builder
 WORKDIR /app
 RUN apk add --no-cache openssl
 COPY --from=deps /app/node_modules ./node_modules
@@ -14,7 +18,7 @@ COPY . .
 RUN npx prisma generate && npm run build
 
 # --- Runtime ---
-FROM node:22-alpine AS runner
+FROM node:22-alpine3.24 AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 # openssl für Prisma; postgresql16-client stellt pg_dump/pg_restore/psql für den

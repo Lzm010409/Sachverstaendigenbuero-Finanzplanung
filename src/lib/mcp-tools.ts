@@ -39,6 +39,11 @@ export function maskIban(iban: string | null | undefined): string | null {
   return `${clean.slice(0, 2)}** **** ${clean.slice(-4)}`;
 }
 
+/** Alle IBANs in einem Freitext maskieren (z. B. Verwendungszweck von Daueraufträgen). */
+export function maskIbansInText(text: string): string {
+  return text.replace(/\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){3,7}(?:[ ]?[A-Z0-9]{1,3})?\b/g, (m) => maskIban(m) ?? m);
+}
+
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Datum im Format JJJJ-MM-TT");
 const toDate = (s: string) => startOfDayUTC(new Date(`${s}T00:00:00.000Z`));
 const id = z.string().min(1);
@@ -194,7 +199,8 @@ const READ_DATA: McpTool[] = [
       return {
         gesamt: total,
         umsaetze: rows.map((t) => ({
-          id: t.id, datum: d(t.bookingDate), betrag: e(t.amount), gegenpartei: t.counterparty, verwendungszweck: t.purpose,
+          id: t.id, datum: d(t.bookingDate), betrag: e(t.amount),
+          gegenpartei: maskIbansInText(t.counterparty), verwendungszweck: maskIbansInText(t.purpose),
           kategorieId: t.categoryId, kategorie: t.category?.name ?? null, konto: t.account.name,
         })),
       };
@@ -257,10 +263,10 @@ const READ_DATA: McpTool[] = [
         orderBy: { dueDate: "asc" }, take: a.limit ?? 200,
       });
       return rows.map((o) => ({
-        id: o.id, art: o.kind, gegenpartei: o.counterparty, referenz: o.reference, betrag: e(o.amount), bezahlt: e(o.paidAmount),
+        id: o.id, art: o.kind, gegenpartei: maskIbansInText(o.counterparty), referenz: o.reference, betrag: e(o.amount), bezahlt: e(o.paidAmount),
         offen: e(Math.max(0, o.amount - o.paidAmount)), faellig: d(o.dueDate), rechnungsdatum: d(o.issueDate), erledigt: o.paid,
         tageUeberfaellig: !o.paid && o.dueDate < today ? Math.round((today.getTime() - o.dueDate.getTime()) / 86_400_000) : 0,
-        mahnstufe: o.reminderLevel, quelle: o.source, kategorieId: o.categoryId, notiz: o.note,
+        mahnstufe: o.reminderLevel, quelle: o.source, kategorieId: o.categoryId, notiz: o.note ? maskIbansInText(o.note) : null,
       }));
     },
   }),

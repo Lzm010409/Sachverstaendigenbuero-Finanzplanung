@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { MCP_TOOLS, callMcpTool, eurToCents, maskIban } from "../mcp-tools";
+import { MCP_TOOLS, callMcpTool, eurToCents, maskIban, maskIbansInText } from "../mcp-tools";
 
 describe("MCP-Werkzeuge – Registry", () => {
   it("Namen sind eindeutig", () => {
@@ -76,5 +76,11 @@ describe("Hilfen", () => {
   it("maskiert IBANs", () => {
     expect(maskIban("DE89 3704 0044 0532 0130 00")).toBe("DE** **** 3000");
     expect(maskIban(null)).toBeNull();
+  });
+  it("maskiert IBANs im Fließtext (Verwendungszweck)", () => {
+    expect(maskIbansInText("SEPA-Dauerauftrag RÜCKLAGE IBAN:DE89370400440532013000 BIC:COBADEHD077"))
+      .toBe("SEPA-Dauerauftrag RÜCKLAGE IBAN:DE** **** 3000 BIC:COBADEHD077");
+    expect(maskIbansInText("Ueberweisung an DE89 3704 0044 0532 0130 00 Danke")).toBe("Ueberweisung an DE** **** 3000 Danke");
+    expect(maskIbansInText("Rechnung 2026-123 vom 01.12.")).toBe("Rechnung 2026-123 vom 01.12.");
   });
 });

@@ -3,16 +3,18 @@ import { prisma } from "@/lib/db";
 import { getBudgetStatus, getCashflowMatrix, type CashflowMonth } from "@/lib/analytics";
 import { getForecast } from "@/lib/queries";
 import { getDashboardKpis, DEFAULT_KPI_IDS } from "@/lib/dashboard-kpis";
-import { getPlanningSettings, findThresholdBreach } from "@/lib/planning";
+import { getPlanningSettings } from "@/lib/planning";
 import { getSetting } from "@/lib/settings";
 import { clearActiveScenario } from "@/app/actions/scenarios";
 import { formatCents } from "@/lib/money";
+import { AMPEL } from "@/lib/budget-color";
 import { CashflowChart } from "@/components/cashflow-chart";
 import { BudgetStatusCard } from "@/components/budget-status-card";
 import { KpiGrid } from "@/components/kpi-grid";
 import { CustomKpiCard } from "@/components/custom-kpi-card";
 import { getCustomKpiDefs, computeCustomKpis } from "@/lib/custom-kpi";
 import { PivotSections } from "./pivot-sections";
+import { AttentionList } from "@/components/page-alerts";
 
 export const dynamic = "force-dynamic";
 
@@ -92,14 +94,9 @@ export default async function DashboardPage({
     const s = p.toString();
     return s ? `/?${s}` : "/";
   };
-  const breach = findThresholdBreach(forecast, planning.minLiquidityCents);
   const rangeLabel = `${months[0]?.label} – ${months[months.length - 1]?.label}`;
   const qs = (o: number) => (o > 0 ? `/?offset=${o}` : "/");
 
-  const lowestFuture = months
-    .filter((m) => m.isFuture || m.isCurrent)
-    .reduce<CashflowMonth | null>((min, m) => (!min || m.endLiquidity < min.endLiquidity ? m : min), null);
-  const warnNegative = lowestFuture && lowestFuture.endLiquidity < 0;
 
   return (
     <div className="space-y-6">
@@ -154,28 +151,8 @@ export default async function DashboardPage({
         </div>
       )}
 
-      {warnNegative && lowestFuture && (
-        <div className="card flex items-start gap-3 border-red-200 bg-red-50">
-          <span className="text-xl">⚠️</span>
-          <div className="text-sm text-red-800">
-            <strong>Liquiditätswarnung:</strong> Im {lowestFuture.label} sinkt die prognostizierte
-            Liquidität auf {formatCents(lowestFuture.endLiquidity)}.
-          </div>
-        </div>
-      )}
-
-      {breach && (
-        <div className="card flex items-start gap-3 border-amber-200 bg-amber-50">
-          <span className="text-xl">🔔</span>
-          <div className="text-sm text-amber-800">
-            <strong>Mindestliquidität unterschritten:</strong> Am{" "}
-            {new Date(breach.date).toLocaleDateString("de-DE")} ({breach.daysAway} Tage) fällt die
-            Prognose auf {formatCents(breach.balance)} — unter deine Schwelle von{" "}
-            {formatCents(breach.threshold)}.{" "}
-            <Link href="/forecast" className="underline">13-Wochen-Vorschau →</Link>
-          </div>
-        </div>
-      )}
+      {/* Eine Liste statt einzelner Warnkästen: Liquidität, Forderungen, Budgets … */}
+      <AttentionList />
 
       <div className="card">
         <CashflowChart
@@ -229,6 +206,9 @@ export default async function DashboardPage({
                   <Link href={`/drilldown?metric=range&from=${m.startISO}&to=${m.endISO}`} className="hover:text-brand hover:underline" title="Bewegungen anzeigen">
                     {m.label}
                   </Link>
+                  {m.isFuture && !m.isCurrent && (
+                    <span className="ml-1 rounded bg-slate-100 px-1 text-[10px] font-normal normal-case text-slate-400">Plan</span>
+                  )}
                 </th>
               ))}
               <th
@@ -242,11 +222,7 @@ export default async function DashboardPage({
           <tbody>
             <SummaryRow label="Liquidität Start" values={months.map((m) => m.startLiquidity)} months={months} />
             <SummaryRow label="Einzahlungen" values={months.map((m) => m.inflow)} months={months} tone="in" />
-            <SummaryRow label="· realisiert" values={months.map((m) => m.inflowRealized)} months={months} tone="in" muted />
-            <SummaryRow label="· geplant" values={months.map((m) => m.inflowPlanned)} months={months} tone="in" muted />
             <SummaryRow label="Auszahlungen" values={months.map((m) => -m.outflow)} months={months} />
-            <SummaryRow label="· realisiert" values={months.map((m) => -m.outflowRealized)} months={months} muted />
-            <SummaryRow label="· geplant" values={months.map((m) => -m.outflowPlanned)} months={months} muted />
             <SummaryRow label="Nettoveränderung" values={months.map((m) => m.net)} months={months} />
             <SummaryRow label="Liquidität Ende" values={months.map((m) => m.endLiquidity)} months={months} strong />
           </tbody>
@@ -254,11 +230,16 @@ export default async function DashboardPage({
         </table>
       </div>
 
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+        <span className="font-medium text-slate-600">Farben (Ist gegen Budget):</span>
+        <span className="flex items-center gap-1"><span className="inline-block h-3 w-4 rounded-sm border border-slate-200" style={{ backgroundColor: AMPEL.gut }} /> im Rahmen</span>
+        <span className="flex items-center gap-1"><span className="inline-block h-3 w-4 rounded-sm border border-slate-200" style={{ backgroundColor: AMPEL.knapp }} /> bis 10 % drüber (Einnahmen: knapp unter Ziel)</span>
+        <span className="flex items-center gap-1"><span className="inline-block h-3 w-4 rounded-sm border border-slate-200" style={{ backgroundColor: AMPEL.schlecht }} /> deutlich drüber (Einnahmen: deutlich unter Ziel)</span>
+        <span>· weiß = kein Budget oder Planmonat</span>
+      </div>
       <p className="text-xs text-slate-400">
-        Vergangene Monate zeigen gebuchte Umsätze, künftige Monate die Planposten und offenen
-        Posten. <strong>Tipp:</strong> Fahre mit der Maus über eine Zelle (oder tippe sie an), um die
-        transaktionsgenauen Ist-Buchungen und das Soll (Budget / Planposten / offene Posten) zu sehen.
-        Die Liquiditäts-Endwerte sind auf den aktuellen Kontostand verankert.
+        Vergangene Monate zeigen gebuchte Umsätze, der laufende Monat Ist plus geplanten Rest, künftige Monate
+        Planposten, offene Posten und Restbudgets. Maus über eine Zelle zeigt Ist und Soll im Detail.
       </p>
     </div>
   );

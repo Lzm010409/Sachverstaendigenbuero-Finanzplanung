@@ -12,6 +12,7 @@ Nutzer *und* an Entwickler, die die Berechnungslogik nachvollziehen wollen.
 ## Inhalt
 
 - [Grundkonzepte](#grundkonzepte) — Vorzeichen, Konten, Kategorien, Budgets vs. Planposten, die Prognose-Engine
+- Navigation (seit 12/2026): Übersicht · **Planen** (Jahresplan, Budgets, Planposten, Szenarien) · **Ist** (Umsätze, Offene Posten, Import, Konten, Kategorien) · **Auswerten** (Liquiditätsvorschau, Soll/Ist, Steuer, Bericht) · **Weitere** (eingeklappt). Verwandte Seiten erscheinen als Reiter (`src/lib/navigation.ts`).
 - Liquidität: [Übersicht](#übersicht--), [13-Wochen-Vorschau](#13-wochen-vorschau-forecast), [Fälligkeitskalender](#fälligkeitskalender-calendar), [Planung](#planung-planning), [Szenarien](#szenarien-scenarios), [Szenario-Vergleich](#szenario-vergleich-scenario-compare)
 - Forderungen & Posten: [Offene Posten](#offene-posten-open-items), [Forderungen](#forderungen-receivables)
 - Buchhaltung: [Umsätze](#umsätze-transactions), [Kategorien & Regeln](#kategorien--regeln-categories), [Budgets](#budgets-budgets), [Import](#import-import), [Konten](#konten-accounts)
@@ -50,56 +51,84 @@ Diese Regeln gelten **überall** in der App.
 ### Die drei Planungs-Objekte (wichtig!)
 | Objekt | Zweck | Wirkt in der Prognose? |
 |---|---|---|
-| **Budget** | Soll-/Kontrollgröße je Kategorie (mit Rhythmus & optionalem Zeitraum) | **Nein** – nur wenn der Schalter „in Prognose einbeziehen" gesetzt ist |
-| **Planposten** (`PlannedItem`) | konkreter wiederkehrender/einmaliger Cashflow | **Ja**, immer |
-| **Offener Posten** (`OpenItem`) | unbezahlte Rechnung/Verbindlichkeit mit Fälligkeit | **Ja**, mit dem offenen Restbetrag |
+| **Budget** | Soll je Kategorie (mit Rhythmus & optionalem Zeitraum) – ungefähre Monatsbeträge | **Ja, automatisch als Restbudget** (siehe unten) |
+| **Planposten** (`PlannedItem`) | konkrete Zahlung mit Datum, einmalig oder wiederkehrend | **Ja**, datumsgenau |
+| **Offener Posten** (`OpenItem`) | unbezahlte Rechnung/Verbindlichkeit mit Fälligkeit | **Ja**, mit dem offenen Restbetrag (Terminierung siehe unten) |
 
-Grundregel gegen Doppelzählung: **jede künftige Zahlung genau einmal** – entweder
-als offener Posten *oder* Planposten *oder* Budget-mit-Häkchen.
+**Restbudget statt Häkchen (ADR-0006):** Je Kategorie und Monat fließt nur der
+**noch nicht gedeckte Teil** des Budgets in die Prognose:
+`Restbudget = Monatsbudget − gebuchtes Ist (laufender Monat) − Planposten − offene Posten`
+derselben Kategorie (inkl. Unterkategorien), nie negativ, gleichmäßig auf die
+verbleibenden Tage des Monats verteilt. Zuflüsse **ohne Kategorie** (z. B.
+sevDesk-Rechnungen) decken die Einnahmen-Budgets mit ab (größtes zuerst). Damit ist
+Doppelzählung ausgeschlossen; der frühere Schalter „in Prognose einplanen" entfällt
+(DB-Spalte `includeInForecast` bleibt ungenutzt bestehen). Umsetzung:
+`src/lib/plan-events.ts` (`budgetRestEvents`), geladen über `getPlanEvents`.
 
 ### Die Prognose-Engine (`buildForecast`, `src/lib/forecast.ts`)
 Reine Funktion, testbar, ohne DB-Zugriff. Sie erzeugt eine **tägliche** Saldo-Kurve:
 
 1. **Startsaldo** = aktueller Gesamtsaldo aller einbezogenen Konten (`heute`).
-2. **Zukünftige Ereignisse** ab **morgen** bis zum Horizont:
+2. **Zukünftige Ereignisse** bis zum Horizont – alle aus **einer** Quelle
+   (`getPlanEvents`, `src/lib/queries.ts`), die auch Monatsmatrix, 13-Wochen-Vorschau
+   und Zellen-Details nutzen:
    - alle aktiven **Planposten** (im jeweiligen Rhythmus/Intervall),
-   - **Budgets mit „in Prognose einbeziehen"** (als zusätzliche Planposten),
-   - **offene Posten**: nur der **noch offene Restbetrag** (`amount − paidAmount`);
-     **überfällige** Posten werden auf **heute** gezogen (der bezahlte Teil steckt
-     schon als gebuchter Umsatz im Startsaldo → keine Doppelzählung).
+   - **offene Posten** (`scheduleOpenItems`): nur der offene Restbetrag;
+     nicht fällig → am Fälligkeitsdatum; **Forderung 1–90 Tage überfällig → heute +
+     Ø Zahlungsverzug** (aus bezahlten Forderungen der letzten 12 Monate, 0–60 Tage,
+     Standard 14); **Forderung > 90 Tage überfällig → nicht eingeplant** (nur als
+     Risiko angezeigt); überfällige Verbindlichkeit → heute (vorsichtig),
+   - **Restbudgets** (siehe oben).
 3. **Szenario** (optional): globale Faktoren auf Zu-/Abflüsse, kategoriespezifische
    Faktoren und eine Verzögerung der Zuflüsse um *n* Tage.
 4. Ergebnis: `points[]` (Tagessalden), `lowest` (Tiefpunkt), `endBalance`, Summen.
 
-Der Aufruf `getForecast(horizonTage)` (`src/lib/queries.ts`) setzt diese Eingaben
-zusammen; Transfers werden dabei ausgeklammert.
+Transfers werden überall ausgeklammert.
 
 ### KPI-Zeitfenster
 Die Durchschnitts-KPIs (`getKpis`) betrachten die **letzten 3 Monate**:
 - `Ø Einnahmen/Monat` = Summe Zuflüsse / 3, `Ø Ausgaben/Monat` = Summe Abflüsse / 3,
 - `Netto/Monat` = Ø Einnahmen − Ø Ausgaben,
-- `Reichweite (Runway)` = `Saldo / −Netto` (nur wenn Netto negativ), sonst „∞".
+- `Reichweite (Runway)` = `Saldo / −Netto` (nur wenn Netto negativ), sonst „unbegrenzt".
 
 ---
 
 ## Übersicht (`/`)
 
-**Was sie zeigt:** Die Startseite – Liquidität, Ein-/Auszahlungen je Monat, Budget-Status.
+**Was sie zeigt:** Die Startseite – beantwortet vier Fragen: Wie viel Geld ist da?
+Wird es knapp? Wie läuft der Monat? Was steht noch aus?
 
 **Funktionen**
-- **KPI-Kacheln mit „KPIs anpassen":** ~22 Kennzahlen, per Schalter ein-/ausblendbar
-  (Auswahl wird pro Gerät in `localStorage` gespeichert; Standardsatz = die 5 wichtigsten).
-- **Cashflow-Chart** (6 Monate zurück + 6 voraus, blätterbar via `?offset`): gestapelte
-  Balken **realisiert vs. geplant** je Ein-/Auszahlung + Liquiditäts-Linie + Mindestliquiditäts-Schwelle.
-- **Warnungen:** rote Box bei prognostizierter Liquidität < 0; gelbe Box bei
-  Unterschreitung der **Mindestliquiditäts-Schwelle** (mit Datum).
-- **Budget-Status-Karte:** Monat wählbar (← / →, Standard = aktueller Monat via `?bm`),
-  Balken je Kategorie mit Ist/Soll/Hochrechnung, aufklappbare **variable Liste** (alle Budgets).
-- **Monats-Pivot** je Kategorie (Einnahmen/Ausgaben) + Spalte **„% Jahr"** (Jahresbudget-Verbrauch).
+- **4 Standard-Kacheln:** Verfügbare Liquidität · Tiefster Stand (13 Wochen) ·
+  Monatsergebnis (erwartet) = Ist bisher + geplanter Rest bis Monatsende · Offene
+  Forderungen (davon überfällig). Weitere ~22 Kennzahlen über „KPIs anpassen"
+  (Auswahl je Gerät in `localStorage`, Schlüssel `dash:kpis:v2`).
+- **„Braucht Aufmerksamkeit":** die wichtigsten 5 Hinweise aller Bereiche
+  (Fehler → Warnung → Info) statt einzelner Warnkästen; Link zu allen Hinweisen.
+- **Cashflow-Chart** (6 Monate zurück + 6 voraus, blätterbar via `?offset`): Balken
+  realisiert vs. geplant + Liquiditäts-Linie + Mindestliquiditäts-Schwelle.
+- **Budget-Status-Karte:** Monat wählbar (`?bm`), Balken je Kategorie mit Ist/Soll/
+  Hochrechnung; weißer Hintergrund, nur der Balken trägt die Ampel; Ausgaben zuerst,
+  sortiert nach erwarteter Überschreitung in €.
+- **Monatsmatrix** je Kategorie + Spalte **„% Jahr"**; Planmonate sind mit „Plan"
+  gekennzeichnet und bekommen **keine Ampel**; Legende unter der Tabelle. Details
+  (realisiert/geplant, Einzelbuchungen) zeigt der Hover je Zelle.
+
+**Ampel (ADR-0006, `src/lib/budget-color.ts`)** – überall, wo Ist gegen Soll steht:
+- Ausgaben: bis 100 % grün, bis 110 % gelb, darüber rot.
+- Einnahmen: ab 100 % grün, 90–100 % neutral, 75–90 % gelb, darunter rot.
+- Künftige Zeiträume neutral; laufende Zeiträume gegen das **zeitanteilige** Soll
+  (z. B. Tag 14/31). Ausnahme Monatsmatrix: der laufende Monat enthält Ist + Plan-Rest
+  und wird daher gegen das volle Monatssoll bewertet.
+
+**Hochrechnung laufender Monat (`src/lib/budget-projection.ts`):** Fixkosten
+(höchstens eine Buchung je Monat in den drei Vormonaten) → Hochrechnung = Ist
+(bzw. Budget, solange noch nicht gebucht); variable Kosten → Ist + Monatsbudget ×
+Restanteil. Status Ausgaben: > 110 % „über Budget", > 100 % „knapp drüber".
 
 **Rechenlogik (Cashflow-Matrix, `getCashflowMatrix`)**
 - Vergangene/laufende Monate: **realisierte** (gebuchte) Umsätze.
-- Laufender/künftige Monate: **geplant** = Planposten + offene Posten + Budgets-mit-Häkchen (ab morgen).
+- Laufender/künftige Monate: **geplant** = Planposten (ab morgen) + offene Posten + Restbudgets aus `getPlanEvents`.
 - **Liquiditäts-Start/-Ende je Monat:** ein durchgehender „Liquiditäts-Walk", **verankert
   am aktuellen Kontostand** – d. h. der heutige Saldo ist der Fixpunkt, von dem aus
   vorwärts (Prognose) und rückwärts (Ist) gerechnet wird. Dadurch stimmt „Liquidität
@@ -246,16 +275,38 @@ optional; Umsätze in `isTransfer`-Kategorien sind neutral. Dedup beim Import vi
 
 ---
 
+## Jahresplan (`/plan`)
+
+**Was sie zeigt:** Die zentrale Planungsseite – Kategorien (gruppiert nach
+Überkategorie, Einnahmen oben, Ausgaben unten) × 12 Monate eines Jahres
+(`?y=`, aktuelles Jahr −1 bis +2), dazu „Ø Ist 3 M." und Summen; unten Summe
+Einnahmen, Summe Ausgaben und Ergebnis je Monat.
+
+**Bedienung:** Klick auf einen Betrag → neuer Monatsbetrag → Enter. Der Wert gilt
+**ab diesem Monat** für alle Folgemonate. Vergangene Monate sind grau und fest.
+● markiert Monate mit zusätzlichen Planposten (Tooltip zeigt die Summe).
+
+**Rechenlogik (`src/lib/annual-plan.ts`)**
+- Zellwert = Summe der Monatsbudgets (Jahreswert / 12) aller aktiven Budgets der
+  Kategorie, die den Monat überschneiden – dieselbe Regel wie beim Restbudget.
+- Ändern (`planFromMonthOps`, `applyPlanFromMonth`): laufende Budgets enden am
+  Vortag, später beginnende wandern in den Papierkorb, neues Monatsbudget
+  „<Kategorie> ab MM/JJJJ" (Notiz „aus Jahresplan"); 0 € beendet nur. Alles in
+  einer DB-Transaktion. Per MCP: `set_plan_from_month`.
+
+---
+
 ## Budgets (`/budgets`)
 
-**Was sie zeigt:** Eigenständige Budget-Objekte (entkoppelt von Kategorien).
+**Was sie zeigt:** Budgets = Soll je Kategorie. Reiter: Budgets | Planposten | Plan aus Ist übernehmen.
 
 **Funktionen**
-- Anlegen: Titel, Art, **Betrag je Periode**, Rhythmus (Woche/Monat/Quartal/Jahr),
-  optionaler **Zeitraum** (ab/bis), optionale Kategorie, Schalter **„in Prognose einbeziehen"**.
-- Inline bearbeiten, deaktivieren, Soft-Delete + Papierkorb.
-- **Umwandeln:** „→ Planposten ▾" (kopieren/verschieben). Beim Umwandeln werden die
-  Prognose-Flags automatisch gesetzt, damit **nichts doppelt** zählt.
+- Anlegen (hinter „+ Neu"): Titel, Art, **Betrag je Periode**, Rhythmus
+  (Woche/Monat/Quartal/Jahr), optionaler **Zeitraum** (ab/bis), optionale Kategorie.
+- Inline bearbeiten, deaktivieren, Soft-Delete + Papierkorb (Scheduler löscht nach
+  30 Tagen endgültig).
+- **Umwandeln:** „→ Planposten ▾" (kopieren/verschieben).
+- Budgets fließen automatisch als **Restbudget** in die Prognose (Grundkonzepte).
 
 **Rechenlogik**
 - Interne Normalisierung auf **Jahreswert** = `Betrag × Perioden/Jahr`
@@ -316,8 +367,9 @@ Planposten, **keine** Prognose. Sie beantwortet „Halte ich meine Budgets ein?"
   (Monatsbetrag = Jahreswert/12, sofern der Zeitraum den Monat überschneidet), zählt
   **nur** dieses als Soll; **ohne** Budget greift der aktive **Planposten** der
   Kategorie. So gibt es je Kategorie **genau eine** Plan-Quelle (keine Doppelzählung).
-  Der Prognose-Schalter „in Prognose einbeziehen" spielt hier **keine** Rolle – Plan/Ist
-  ist ein Soll-Ist-Vergleich, kein Cashflow-Forecast.
+  Plan/Ist ist ein Soll-Ist-Vergleich, kein Cashflow-Forecast.
+- **Laufender Monat:** die Ampel bewertet das Ist gegen das **zeitanteilige** Soll
+  (Tag x von y); die Zahlenspalten zeigen weiter das volle Monatssoll.
 - **Abweichung** = Ist − Plan (Vorzeichen folgt dem Betrag).
 
 ---
@@ -440,16 +492,29 @@ Auswertung verlinkt (`?metric=…` bzw. `?metric=range&from=…&to=…`). Nutzt 
 
 ## MCP-Connector & OAuth
 
-**Zweck:** Externer, **aggregat-only** Zugriff für KI-Assistenten (claude.ai) – gibt
-**ausschließlich anonymisierte Kennzahlen** aus (keine Namen/IBANs/Einzelbuchungen).
+**Zweck:** Lese- **und** Schreibzugriff für KI-Assistenten (claude.ai, ADR-0007), damit
+Finanzanalysen und Planungsänderungen aus jeder Session möglich sind.
 
-- **`/api/mcp`** – Remote-MCP-Server (JSON-RPC). Tools: `get_liquidity_kpis`,
-  `get_forecast`, `get_open_items_aging` (Aging + **anonymisiertes** Klumpenrisiko als
-  Rang/Anteil), `get_tax_preview`, `get_budgets`, `get_summary`. Datenschicht: `src/lib/agent.ts`.
+- **`/api/mcp`** – Remote-MCP-Server (JSON-RPC, Version 2.0.0). Werkzeuge in
+  `src/lib/mcp-tools.ts` (JSON-Schema + Zod-Validierung, `readOnlyHint` je Werkzeug):
+  - **Lesen:** `get_liquidity_kpis`, `get_forecast`, `get_open_items_aging`,
+    `get_tax_preview`, `get_budgets`, `get_summary`, `list_accounts` (IBAN maskiert),
+    `list_categories`, `list_transactions` (Einzelbuchungen, Filter, max. 500),
+    `list_budgets`, `list_planned_items`, `list_open_items`, `list_rules`,
+    `list_scenarios`, `get_cashflow_matrix`, `get_plan_vs_actual`,
+    `get_category_breakdown`, `get_budget_status`, `get_planning_settings`.
+  - **Schreiben:** `create/update/delete/restore_budget`, `create/update_planned_item`,
+    `create/update/delete/restore_category`, `create/update_rule`,
+    `set_transaction_category`, `create/update_open_item`, `create/update_scenario`,
+    `set_scenario_category_factor`, `update_planning_settings`.
+  - **Leitplanken:** Löschen nur weich (Papierkorb bzw. `active=false`), kein
+    endgültiges Löschen; Integrations-Zugangsdaten weder lesbar noch schreibbar;
+    Überkategorien nicht bebuchbar; Beträge in EUR; jede Schreibaktion wird geloggt
+    (`mcp_write`, Werkzeug + ID) und invalidiert den Seiten-Cache.
 - **OAuth 2.1 (App-eigener Server, `/api/oauth/*`):** Authorization-Code + **PKCE**,
-  Dynamic Client Registration, Discovery über `/.well-known/…`. Der MCP-Endpunkt
-  verlangt ein OAuth-Bearer-JWT (Fallback: statisches `MCP_TOKEN`) und antwortet sonst
-  mit `401` + `WWW-Authenticate` (Ressourcen-Metadaten), damit claude.ai den Flow startet.
+  Dynamic Client Registration, Discovery über `/.well-known/…`. Bearer-JWT oder
+  statisches `MCP_TOKEN` im Header → Lesen und Schreiben. Statisches Token per
+  `?token=` → **nur Lesen** (URLs landen in Logs). Sonst `401` + `WWW-Authenticate`.
 
 ---
 

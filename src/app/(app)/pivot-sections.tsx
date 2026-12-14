@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { formatCents } from "@/lib/money";
-import { budgetCellColor } from "@/lib/budget-color";
+import { budgetCellColor, yearTimeOptions } from "@/lib/budget-color";
 import { GroupTableSection, Chevron } from "@/components/category-group";
 import { groupRowsByCategoryGroup, sumBy, type CatNode } from "@/lib/category-tree";
 
@@ -17,6 +17,7 @@ interface Month {
   startISO: string;
   endISO: string;
   isCurrent: boolean;
+  isFuture?: boolean;
 }
 export interface PivotRow {
   categoryId: string | null;
@@ -114,7 +115,9 @@ export function PivotSections({
           // Farbskala je Monat gegen das anteilige Monatsbudget – dieselbe
           // Skala wie in der Auswertung, damit beide Ansichten gleich lesen.
           // Monat ohne Buchung bleibt neutral (siehe Auswertung).
-          const bg = v === 0 ? undefined : budgetCellColor(Math.abs(v), monthBudget, isIncome);
+          // Künftige Monate sind reine Planwerte → keine Ampel. Der laufende Monat
+          // enthält Ist + geplanten Rest und wird gegen das volle Monatssoll bewertet.
+          const bg = v === 0 ? undefined : budgetCellColor(Math.abs(v), monthBudget, isIncome, { future: months[i].isFuture && !months[i].isCurrent });
           return (
             <td
               key={months[i].key}
@@ -134,7 +137,7 @@ export function PivotSections({
         ) : (
           <td
             className="whitespace-nowrap px-3 py-1.5 text-right text-sm font-semibold tabular-nums text-slate-800"
-            style={budgetCellColor(row.yearActual, row.annualBudget, isIncome) ? { backgroundColor: budgetCellColor(row.yearActual, row.annualBudget, isIncome)! } : undefined}
+            style={budgetCellColor(row.yearActual, row.annualBudget, isIncome, yearTimeOptions()) ? { backgroundColor: budgetCellColor(row.yearActual, row.annualBudget, isIncome, yearTimeOptions())! } : undefined}
             title={`${formatCents(row.yearActual)} von ${formatCents(row.annualBudget)} (Jahresbudget)`}
           >
             {Math.round((row.budgetPct ?? 0) * 100)} %
@@ -155,7 +158,7 @@ export function PivotSections({
       const gBudget = sumBy(g.rows, (r) => r.annualBudget);
       const gActual = sumBy(g.rows, (r) => r.yearActual);
       const gMonthBudget = gBudget > 0 ? gBudget / 12 : 0;
-      const gYearBg = budgetCellColor(gActual, gBudget, isIncome);
+      const gYearBg = budgetCellColor(gActual, gBudget, isIncome, yearTimeOptions());
       return (
         <GroupTableSection
           key={g.group.id}
@@ -174,7 +177,7 @@ export function PivotSections({
               </td>
               {months.map((m, i) => {
                 const v = sumBy(g.rows, (r) => r.values[i] ?? 0);
-                const bg = v === 0 ? undefined : budgetCellColor(Math.abs(v), gMonthBudget, isIncome);
+                const bg = v === 0 ? undefined : budgetCellColor(Math.abs(v), gMonthBudget, isIncome, { future: months[i].isFuture && !months[i].isCurrent });
                 return (
                   <td
                     key={m.key}

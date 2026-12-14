@@ -18,10 +18,10 @@ export default async function ForecastPage({
     getPlanningSettings(),
     prisma.scenario.findMany({ orderBy: { name: "asc" } }),
   ]);
-  const { weeks: buckets } = await getWeeklyForecast(weeks, sp.s || undefined, planning.minLiquidityCents);
+  const { weeks: buckets, overdueExcluded, delayDays } = await getWeeklyForecast(weeks, sp.s || undefined, planning.minLiquidityCents);
 
   const lowest = buckets.reduce((min, b) => (b.endLiquidity < min.endLiquidity ? b : min), buckets[0]);
-  const overdue = buckets[0]?.overdueInflow ?? 0;
+  const overdueWeek = buckets.find((b) => b.overdueInflow > 0);
 
   return (
     <div className="space-y-6">
@@ -52,13 +52,21 @@ export default async function ForecastPage({
         </form>
       </div>
 
-      {overdue > 0 && (
+      {(overdueWeek || overdueExcluded > 0) && (
         <div className="card flex items-start gap-3 border-sky-200 bg-sky-50 text-sm text-sky-900">
           <span className="text-xl">ℹ️</span>
           <div>
-            Die erste Woche enthält <strong>{formatCents(overdue)}</strong> aus bereits <strong>überfälligen
-            Forderungen</strong> (Rückstand), die die Vorschau als „jetzt fällig" ansetzt. Das erklärt einen hohen
-            Zufluss in KW {buckets[0].label.split(" ")[1]}.{" "}
+            {overdueWeek && (
+              <>
+                <strong>{formatCents(overdueWeek.overdueInflow)}</strong> aus überfälligen Forderungen (bis 90 Tage)
+                sind mit dem Ø Zahlungsverzug von {delayDays} Tagen in {overdueWeek.label.split(" · ")[0]} eingeplant.{" "}
+              </>
+            )}
+            {overdueExcluded > 0 && (
+              <>
+                <strong>{formatCents(overdueExcluded)}</strong> sind älter als 90 Tage und bewusst <strong>nicht</strong> eingeplant.{" "}
+              </>
+            )}
             <Link href="/receivables" className="underline">Forderungen ansehen →</Link>
           </div>
         </div>
@@ -143,7 +151,7 @@ export default async function ForecastPage({
       </div>
       <p className="text-xs text-slate-400">
         Start + Netto = Ende (verankert am aktuellen Kontostand). Basis: gebuchte Salden + Planposten +
-        offene Posten (fälligkeitsgenau); überfällige Forderungen werden auf die laufende Woche gezogen.
+        offene Posten (fälligkeitsgenau) und Restbudgets; überfällige Forderungen bis 90 Tage mit Ø Zahlungsverzug, ältere gar nicht.
       </p>
     </div>
   );

@@ -145,9 +145,8 @@ model Budget {
   category    Category?    @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   note        String?
   active      Boolean      @default(true)
-  // Wenn true: fließt als wiederkehrender Planposten (im Rhythmus, innerhalb des
-  // Zeitraums) in die Liquiditätsprognose ein. Standard aus, um Doppelzählung mit
-  // echten Umsätzen/Planposten zu vermeiden.
+  // UNGENUTZT seit ADR-0006: Budgets fließen immer als Restbudget in die
+  // Prognose (plan-events.ts). Spalte bleibt, um keine Migration zu erzwingen.
   includeInForecast Boolean @default(false)
   createdAt   DateTime     @default(now())
   // Soft-Delete: 30 Tage wiederherstellbar, danach endgültig.

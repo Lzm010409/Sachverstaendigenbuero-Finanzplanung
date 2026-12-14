@@ -1,7 +1,7 @@
 # ADR-0005: Einheitliche Budget-Farbskala für Ist-gegen-Plan
 
 ## Status
-Angenommen
+Teilweise ersetzt durch [ADR-0006](0006-rechenlogik-und-bedienung-vereinfacht.md) (Stufen und Zeitbezug)
 
 ## Datum
 2026-08-28

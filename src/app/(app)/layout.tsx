@@ -7,62 +7,8 @@ import { NavLink } from "@/components/nav-link";
 import { NavGroup } from "@/components/nav-group";
 import { MobileNav } from "@/components/mobile-nav";
 import { ActionToaster } from "@/components/action-toaster";
-
-// Startseite bleibt einzeln oben; alle übrigen Punkte sind in aufklappbaren
-// Bereichen gebündelt, damit die Seitenleiste kurz bleibt.
-const HOME = { href: "/", label: "Übersicht", icon: "📊" };
-
-const NAV_GROUPS: { label: string; items: { href: string; label: string; icon: string }[] }[] = [
-  {
-    label: "Liquidität",
-    items: [
-      { href: "/forecast", label: "13-Wochen-Vorschau", icon: "🔮" },
-      { href: "/calendar", label: "Fälligkeitskalender", icon: "📅" },
-      { href: "/planning", label: "Planung", icon: "🗓️" },
-      { href: "/scenarios", label: "Szenarien", icon: "🎚️" },
-      { href: "/scenario-compare", label: "Szenario-Vergleich", icon: "⚖️" },
-    ],
-  },
-  {
-    label: "Forderungen & Posten",
-    items: [
-      { href: "/open-items", label: "Offene Posten", icon: "🧾" },
-      { href: "/receivables", label: "Forderungen", icon: "📬" },
-    ],
-  },
-  {
-    label: "Buchhaltung",
-    items: [
-      { href: "/transactions", label: "Umsätze", icon: "💶" },
-      { href: "/categories", label: "Kategorien", icon: "🏷️" },
-      { href: "/budgets", label: "Budgets", icon: "💰" },
-      { href: "/import", label: "Import", icon: "📥" },
-      { href: "/accounts", label: "Konten", icon: "🏦" },
-    ],
-  },
-  {
-    label: "Auswertung & Berichte",
-    items: [
-      { href: "/breakdown", label: "Auswertung", icon: "📈" },
-      { href: "/custom-kpis", label: "Eigene Kennzahlen", icon: "🧩" },
-      { href: "/plan-actual", label: "Plan/Ist", icon: "📐" },
-      { href: "/plan-check", label: "Planungs-Check", icon: "🧷" },
-      { href: "/tax", label: "Steuer-Vorschau", icon: "🧮" },
-      { href: "/concentration", label: "Klumpenrisiko", icon: "🎯" },
-      { href: "/forecast-accuracy", label: "Prognose-Güte", icon: "📉" },
-      { href: "/report", label: "Bericht", icon: "📄" },
-    ],
-  },
-  {
-    label: "System",
-    items: [
-      { href: "/notifications", label: "Benachrichtigungen", icon: "🔔" },
-      { href: "/contacts", label: "Kontakte", icon: "👥" },
-      { href: "/settings", label: "Einstellungen", icon: "⚙️" },
-      { href: "/diagnostics", label: "Selbsttest", icon: "🩺" },
-    ],
-  },
-];
+import { SectionTabs } from "@/components/section-tabs";
+import { HOME, NAV_GROUPS } from "@/lib/navigation";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const session = await auth();
@@ -83,7 +29,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto">
           <NavLink href={HOME.href} icon={HOME.icon} label={HOME.label} />
           {NAV_GROUPS.map((g) => (
-            <NavGroup key={g.label} label={g.label} items={g.items} />
+            <NavGroup key={g.label} label={g.label} items={g.items} collapsed={g.collapsed} />
           ))}
         </nav>
         <form action={logout} className="mt-2">
@@ -94,7 +40,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       </aside>
       <div className="min-w-0 flex-1">
         <MobileNav home={HOME} groups={NAV_GROUPS} logoUrl={branding.logoUrl} company={branding.company} />
-        <main className="mx-auto max-w-6xl p-4 md:p-8">{children}</main>
+        <main className="mx-auto max-w-6xl p-4 md:p-8">
+          <SectionTabs />
+          {children}
+        </main>
       </div>
     </div>
   );

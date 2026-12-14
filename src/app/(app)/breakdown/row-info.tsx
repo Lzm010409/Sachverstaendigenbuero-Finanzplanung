@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { formatCents } from "@/lib/money";
-import { budgetCellColor } from "@/lib/budget-color";
+import { budgetCellColor, yearTimeOptions } from "@/lib/budget-color";
 
 interface Period {
   key: string;
@@ -68,7 +68,7 @@ export function BreakdownRowInfo({
   };
   // Gleiche Farbskala wie in der Tabelle dahinter.
   const cellBg = (ist: number) => (ist === 0 ? undefined : budgetCellColor(ist, periodBudget, isIncome));
-  const jahrBg = budgetCellColor(yearActual, annualBudget, isIncome);
+  const jahrBg = budgetCellColor(yearActual, annualBudget, isIncome, yearTimeOptions());
   const deltaVal = (ist: number) => {
     const d = ist - periodBudget;
     return `${d > 0 ? "+" : ""}${formatCents(d)}`;

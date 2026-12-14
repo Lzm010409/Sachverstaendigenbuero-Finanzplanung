@@ -79,10 +79,13 @@ async function runDailySyncIfDue(): Promise<void> {
   }
 }
 
-// Soft-gelöschte Kategorien nach 30 Tagen endgültig entfernen.
+// Soft-gelöschte Kategorien und Budgets nach 30 Tagen endgültig entfernen.
+// (Budgets fehlten bisher – sie blieben mit „noch 0 Tage" im Papierkorb liegen.)
 async function purgeExpiredCategories(): Promise<void> {
   try {
     const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const budgets = await prisma.budget.deleteMany({ where: { deletedAt: { lt: cutoff } } });
+    if (budgets.count > 0) log.info("scheduler_budgets_purged", { anzahl: budgets.count });
     const res = await prisma.category.deleteMany({ where: { deletedAt: { lt: cutoff } } });
     if (res.count > 0) log.info("scheduler_categories_purged", { anzahl: res.count });
   } catch (e) {

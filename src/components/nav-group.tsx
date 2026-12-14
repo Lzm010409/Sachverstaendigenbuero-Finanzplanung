@@ -3,25 +3,19 @@
 import { useState } from "react";
 import { usePathname } from "next/navigation";
 import { NavLink } from "./nav-link";
+import { isNavItemActive, type NavItem } from "@/lib/navigation";
 
-export interface NavItem {
-  href: string;
-  label: string;
-  icon: string;
-}
+export type { NavItem };
 
-// Aufklappbarer Navigations-Bereich. Der Bereich mit der aktiven Seite ist
-// standardmäßig geöffnet; die übrigen bleiben eingeklappt – so bleibt die
-// Seitenleiste kurz.
-export function NavGroup({ label, items }: { label: string; items: NavItem[] }) {
+// Navigations-Bereich. Hauptbereiche sind immer offen; „Weitere" ist
+// eingeklappt, solange keine seiner Seiten aktiv ist.
+export function NavGroup({ label, items, collapsed = false }: { label: string; items: NavItem[]; collapsed?: boolean }) {
   const pathname = usePathname();
-  const containsActive = items.some((i) =>
-    i.href === "/" ? pathname === "/" : pathname.startsWith(i.href),
-  );
-  const [open, setOpen] = useState(containsActive);
+  const containsActive = items.some((i) => isNavItemActive(i, pathname));
+  const [open, setOpen] = useState(!collapsed || containsActive);
 
   return (
-    <div className="mt-1">
+    <div className="mt-2">
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
@@ -33,7 +27,7 @@ export function NavGroup({ label, items }: { label: string; items: NavItem[] }) 
       {open && (
         <div className="mt-0.5 flex flex-col gap-0.5">
           {items.map((item) => (
-            <NavLink key={item.href} href={item.href} icon={item.icon} label={item.label} />
+            <NavLink key={item.href} href={item.href} icon={item.icon} label={item.label} match={item.match} />
           ))}
         </div>
       )}

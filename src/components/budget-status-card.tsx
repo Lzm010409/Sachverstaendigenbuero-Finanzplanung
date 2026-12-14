@@ -6,11 +6,11 @@ import { type BudgetStatus, type BudgetStatusRow } from "@/lib/analytics";
 import { formatCents } from "@/lib/money";
 import { GroupSection, Chevron } from "@/components/category-group";
 import { groupRowsByCategoryGroup, sumBy } from "@/lib/category-tree";
-import { budgetCellColor } from "@/lib/budget-color";
+import { budgetRowStatus } from "@/lib/budget-projection";
 
 // Balken-/Punktfarbe je nach Art (Ausgaben: über Budget = schlecht; Einnahmen:
 // Ziel erreicht = gut).
-function tone(r: BudgetStatusRow): { bar: string; text: string } {
+function tone(r: Pick<BudgetStatusRow, "kind" | "status">): { bar: string; text: string } {
   if (r.kind === "EXPENSE") {
     if (r.status === "over") return { bar: "bg-red-500", text: "text-red-600" };
     if (r.status === "warn") return { bar: "bg-amber-500", text: "text-amber-600" };
@@ -30,11 +30,9 @@ function BudgetBar({ r }: { r: BudgetStatusRow }) {
   const t = tone(r);
   const barPct = Math.min(100, Math.round(r.pct * 100));
   const projMark = Math.min(100, Math.round(r.projectedPct * 100));
-  // Gleiche Farbskala wie in den Tabellen als dezenter Zeilenhintergrund –
-  // der Balken behält seine kräftige Ampelfarbe.
-  const bg = budgetCellColor(r.actual, r.monthlyBudget, r.kind === "INCOME");
+  // Ruhige Darstellung: weißer Hintergrund, nur der Balken trägt die Ampel.
   return (
-    <div className="rounded px-1.5 py-1" style={bg ? { backgroundColor: bg } : undefined}>
+    <div className="rounded px-1.5 py-1">
               <div className="flex items-center justify-between text-xs">
                 <span className="flex items-center gap-2 text-slate-700">
                   <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ backgroundColor: r.color }} />
@@ -114,8 +112,8 @@ export function BudgetStatusCard({
       </div>
 
       <div className="mb-3 flex flex-wrap items-center gap-3 text-sm">
-        {status.overCount > 0 && <span className="badge bg-red-100 text-red-700">{status.overCount} drohen zu reißen</span>}
-        {status.atRiskCount > 0 && <span className="badge bg-amber-100 text-amber-700">{status.atRiskCount} nah am Limit</span>}
+        {status.overCount > 0 && <span className="badge bg-red-100 text-red-700">{status.overCount} über Budget (Hochrechnung)</span>}
+        {status.atRiskCount > 0 && <span className="badge bg-amber-100 text-amber-700">{status.atRiskCount} knapp drüber</span>}
         {status.overCount === 0 && status.atRiskCount === 0 && (
           <span className="badge bg-emerald-100 text-emerald-700">alle Ausgaben-Budgets im Rahmen</span>
         )}
@@ -131,7 +129,11 @@ export function BudgetStatusCard({
           const gBudget = sumBy(g.rows, (r) => r.monthlyBudget);
           const gActual = sumBy(g.rows, (r) => r.actual);
           const gPct = gBudget > 0 ? gActual / gBudget : 0;
-          const gBg = budgetCellColor(gActual, gBudget, g.group.kind === "INCOME");
+          const gProjected = sumBy(g.rows, (r) => r.projected);
+          const gTone = tone({
+            kind: g.group.kind === "INCOME" ? "INCOME" : "EXPENSE",
+            status: budgetRowStatus(g.group.kind === "INCOME" ? "INCOME" : "EXPENSE", gBudget > 0 ? gProjected / gBudget : 0),
+          });
           return (
             <GroupSection
               key={g.group.id}
@@ -139,10 +141,7 @@ export function BudgetStatusCard({
               groupId={g.group.id}
               className="rounded-md border border-slate-100 p-2"
               header={
-                <div
-                  className="flex items-center justify-between rounded px-1.5 py-1 text-xs"
-                  style={gBg ? { backgroundColor: gBg } : undefined}
-                >
+                <div className="flex items-center justify-between rounded px-1.5 py-1 text-xs">
                   <span className="flex items-center gap-2 font-semibold text-slate-700">
                     <Chevron />
                     <span
@@ -152,7 +151,7 @@ export function BudgetStatusCard({
                     {g.group.name}
                     <span className="font-normal text-slate-400">({g.rows.length})</span>
                   </span>
-                  <span className="font-semibold text-slate-700">
+                  <span className={`font-semibold ${gTone.text}`}>
                     {formatCents(gActual)} / {formatCents(gBudget)} · {Math.round(gPct * 100)} %
                   </span>
                 </div>

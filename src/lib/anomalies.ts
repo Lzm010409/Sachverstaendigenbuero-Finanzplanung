@@ -248,7 +248,9 @@ async function concentrationAnomalies(): Promise<Anomaly[]> {
 async function budgetAnomalies(): Promise<Anomaly[]> {
   const out: Anomaly[] = [];
   const b = await getCategoryBreakdown("month");
-  const over = [...b.incomeRows, ...b.expenseRows].filter((r) => r.budgetPct != null && r.budgetPct > 1);
+  // Nur Ausgaben (Einnahmen über Budget sind gut) und mit derselben Toleranz
+  // wie die Ampel: erst > 110 % gilt als überschritten (ADR-0006).
+  const over = b.expenseRows.filter((r) => r.budgetPct != null && r.budgetPct > 1.1);
   if (over.length > 0) {
     const worst = over.sort((a, b2) => (b2.budgetPct ?? 0) - (a.budgetPct ?? 0))[0];
     out.push({
@@ -264,9 +266,9 @@ async function budgetAnomalies(): Promise<Anomaly[]> {
   const elapsed = b.yearElapsedFraction;
   if (elapsed > 0.05 && elapsed < 0.995) {
     const proj = b.expenseRows
-      .filter((r) => r.annualBudget > 0 && !(r.budgetPct != null && r.budgetPct > 1))
+      .filter((r) => r.annualBudget > 0 && !(r.budgetPct != null && r.budgetPct > 1.1))
       .map((r) => ({ name: r.name, pp: Math.round((r.yearActual / elapsed / r.annualBudget) * 100) }))
-      .filter((x) => x.pp > 100)
+      .filter((x) => x.pp > 110)
       .sort((a, c) => c.pp - a.pp);
     if (proj.length > 0) {
       out.push({
@@ -397,8 +399,8 @@ export async function getAnomalyDetail(key: string): Promise<AnomalyDetail> {
   }
   if (base === "budget.over") {
     const b = await getCategoryBreakdown("month");
-    const rows = [...b.incomeRows, ...b.expenseRows]
-      .filter((r) => r.budgetPct != null && r.budgetPct > 1)
+    const rows = b.expenseRows
+      .filter((r) => r.budgetPct != null && r.budgetPct > 1.1)
       .sort((a, b2) => (b2.budgetPct ?? 0) - (a.budgetPct ?? 0))
       .map((r) => ({ label: r.name, sub: `${Math.round((r.budgetPct ?? 0) * 100)} % des Jahresbudgets`, amount: r.yearActual }));
     return { title: "Kategorien über Jahresbudget", rows, pageHref: "/breakdown", pageLabel: "Zur Auswertung" };
@@ -407,9 +409,9 @@ export async function getAnomalyDetail(key: string): Promise<AnomalyDetail> {
     const b = await getCategoryBreakdown("month");
     const elapsed = b.yearElapsedFraction;
     const rows = b.expenseRows
-      .filter((r) => r.annualBudget > 0 && !(r.budgetPct != null && r.budgetPct > 1))
+      .filter((r) => r.annualBudget > 0 && !(r.budgetPct != null && r.budgetPct > 1.1))
       .map((r) => ({ r, pp: elapsed > 0 ? Math.round((r.yearActual / elapsed / r.annualBudget) * 100) : 0 }))
-      .filter((x) => x.pp > 100)
+      .filter((x) => x.pp > 110)
       .sort((a, c) => c.pp - a.pp)
       .map(({ r, pp }) => ({
         label: r.name,

@@ -8,6 +8,7 @@ import { CategoryOptions, CategoryFilterOptions } from "@/components/category-se
 import { SortableTh } from "@/components/sortable-th";
 import { PlannedForm } from "./planned-form";
 import { PlannedRow } from "./planned-row";
+import { NewItemPanel } from "@/components/new-item-panel";
 
 export const dynamic = "force-dynamic";
 
@@ -91,17 +92,18 @@ export default async function PlanningPage({
     <div className="space-y-6">
       <FilterMemory pageKey="/planning" />
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-slate-900">Planung</h1>
+        <h1 className="text-2xl font-bold text-slate-900">Planposten</h1>
         <span className="text-sm text-slate-500">{totalCount} Planposten</span>
       </div>
       <p className="-mt-4 text-sm text-slate-500">
-        Wiederkehrende und einmalige Ein-/Auszahlungen fließen in die Liquiditätsvorschau ein.
+        Planposten sind <strong>konkrete Zahlungen mit Datum</strong> – einmalig (z. B. Steuernachzahlung) oder
+        wiederkehrend (z. B. Leasingrate). Sie fließen datumsgenau in die Vorschau und verringern automatisch das
+        Restbudget derselben Kategorie. Für ungefähre Monatsbeträge ohne festes Datum besser ein Budget anlegen.
       </p>
 
-      <div className="card">
-        <h2 className="mb-4 text-sm font-semibold text-slate-700">Neuer Planposten</h2>
+      <NewItemPanel title="Neuer Planposten">
         <PlannedForm categories={catOptions} />
-      </div>
+      </NewItemPanel>
 
       <AutoFilterForm pageKey="/planning" className="card flex flex-wrap items-end gap-3">
         <div>

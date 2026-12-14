@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { KpiDescriptor, KpiTone } from "@/lib/dashboard-kpis";
 
-const STORE_KEY = "dash:kpis";
+// v2: neuer Standardsatz (4 Kacheln) – alte Auswahl wird bewusst nicht übernommen.
+const STORE_KEY = "dash:kpis:v2";
 
 const toneClass: Record<KpiTone, string> = {
   default: "text-slate-900",

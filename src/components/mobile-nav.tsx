@@ -17,7 +17,7 @@ export function MobileNav({
   company,
 }: {
   home: NavItem;
-  groups: { label: string; items: NavItem[] }[];
+  groups: { label: string; items: NavItem[]; collapsed?: boolean }[];
   logoUrl?: string | null;
   company?: string;
 }) {
@@ -78,7 +78,7 @@ export function MobileNav({
             <div className="flex flex-1 flex-col gap-0.5">
               <NavLink href={home.href} icon={home.icon} label={home.label} />
               {groups.map((g) => (
-                <NavGroup key={g.label} label={g.label} items={g.items} />
+                <NavGroup key={g.label} label={g.label} items={g.items} collapsed={g.collapsed} />
               ))}
             </div>
             <form action={logout} className="mt-2">

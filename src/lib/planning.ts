@@ -1,5 +1,6 @@
 import { getSettings } from "./settings";
-import { getForecast, getTotalBalanceCents, INCLUDED_ACCOUNT } from "./queries";
+import { getForecast, getReceivableDelayDays, getTotalBalanceCents, INCLUDED_ACCOUNT } from "./queries";
+import { OVERDUE_CUTOFF_DAYS } from "./plan-events";
 import { prisma } from "./db";
 import { addDays, isoDate, todayUTC } from "./dates";
 import type { ForecastResult } from "./forecast";
@@ -58,7 +59,7 @@ export interface WeekBucket {
   inflowPlanned: number;
   outflowRealized: number; // positiv
   outflowPlanned: number; // positiv
-  overdueInflow: number; // Anteil aus überfälligen Forderungen (in inflowPlanned enthalten)
+  overdueInflow: number; // Anteil aus überfälligen Forderungen (bis 90 Tage, mit Ø Verzug eingeplant; in inflowPlanned enthalten)
   net: number;
   endLiquidity: number;
   belowThreshold: boolean;
@@ -81,13 +82,20 @@ export async function getWeeklyForecast(
   weeks = 13,
   scenarioId?: string,
   thresholdCents = 0,
-): Promise<{ startBalance: number; weeks: WeekBucket[] }> {
+): Promise<{
+  startBalance: number;
+  weeks: WeekBucket[];
+  /** Überfällige Forderungen > 90 Tage – bewusst NICHT eingeplant (Risiko). */
+  overdueExcluded: number;
+  /** Ø Zahlungsverzug, mit dem überfällige Forderungen eingeplant werden (Tage). */
+  delayDays: number;
+}> {
   const days = weeks * 7 + 7;
   const today = todayUTC();
   const mondayOffset = (today.getUTCDay() + 6) % 7;
   const firstMonday = addDays(today, -mondayOffset);
 
-  const [forecast, currentBalance, weekTxs, overdueItems] = await Promise.all([
+  const [forecast, currentBalance, weekTxs, overdueItems, delayDays] = await Promise.all([
     getForecast(days, scenarioId),
     getTotalBalanceCents(),
     // Bereits gebuchte Umsätze der laufenden Woche (Montag bis heute) = realisiert.
@@ -95,11 +103,13 @@ export async function getWeeklyForecast(
       where: { bookingDate: { gte: firstMonday, lte: today }, account: INCLUDED_ACCOUNT },
       select: { amount: true },
     }),
-    // Überfällige offene Forderungen (werden von der Engine auf "heute" gezogen).
+    // Überfällige offene Forderungen: bis 90 Tage mit Ø Verzug eingeplant,
+    // älter nicht eingeplant (siehe plan-events.ts).
     prisma.openItem.findMany({
       where: { paid: false, kind: "RECEIVABLE", dueDate: { lt: today } },
-      select: { amount: true, paidAmount: true },
+      select: { amount: true, paidAmount: true, dueDate: true },
     }),
+    getReceivableDelayDays(),
   ]);
 
   const byDate = new Map(forecast.points.map((p) => [p.date, p]));
@@ -111,7 +121,16 @@ export async function getWeeklyForecast(
     if (t.amount >= 0) realizedIn += t.amount;
     else realizedOut += -t.amount;
   }
-  const overdueInflowTotal = overdueItems.reduce((s, i) => s + Math.max(0, i.amount - i.paidAmount), 0);
+  const cutoff = addDays(today, -OVERDUE_CUTOFF_DAYS).getTime();
+  let overdueIncluded = 0;
+  let overdueExcluded = 0;
+  for (const i of overdueItems) {
+    const rest = Math.max(0, i.amount - i.paidAmount);
+    if (i.dueDate.getTime() < cutoff) overdueExcluded += rest;
+    else overdueIncluded += rest;
+  }
+  // In dieser Woche landen die eingeplanten Überfälligen (heute + Ø Verzug).
+  const overdueLandsOn = addDays(today, delayDays).getTime();
 
   // Der Walk beginnt am Wochenanfang: currentBalance abzüglich der bereits in
   // dieser Woche gebuchten (realisierten) Netto-Bewegung.
@@ -151,11 +170,12 @@ export async function getWeeklyForecast(
       inflowPlanned: plannedIn,
       outflowRealized: rOut,
       outflowPlanned: plannedOut,
-      overdueInflow: w === 0 ? overdueInflowTotal : 0,
+      overdueInflow:
+        overdueLandsOn >= start.getTime() && overdueLandsOn < addDays(start, 7).getTime() ? overdueIncluded : 0,
       net,
       endLiquidity,
       belowThreshold: thresholdCents > 0 && endLiquidity < thresholdCents,
     });
   }
-  return { startBalance: currentBalance, weeks: buckets };
+  return { startBalance: currentBalance, weeks: buckets, overdueExcluded, delayDays };
 }

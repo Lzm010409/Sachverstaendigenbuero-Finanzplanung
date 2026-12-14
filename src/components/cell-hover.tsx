@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { budgetCellColor } from "@/lib/budget-color";
+import { budgetCellColor, rangeTimeOptions } from "@/lib/budget-color";
 import { useEffect, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { formatCents } from "@/lib/money";
@@ -144,7 +144,8 @@ function DetailView({ detail, query }: { detail: CellDetail; query: Record<strin
   // Farbskala Ist gegen Soll – dieselbe wie in den Tabellen. Die Richtung
   // ergibt sich aus dem Vorzeichen des Solls (Einzahlung vs. Auszahlung).
   const sollBetrag = soll.budget != null ? Math.abs(soll.budget) : 0;
-  const istBg = budgetCellColor(Math.abs(ist.total), sollBetrag, (soll.budget ?? 0) > 0);
+  const timeOpts = query.from && query.to ? rangeTimeOptions(query.from, query.to) : {};
+  const istBg = budgetCellColor(Math.abs(ist.total), sollBetrag, (soll.budget ?? 0) > 0, timeOpts);
   const sollPct = sollBetrag > 0 ? Math.round((Math.abs(ist.total) / sollBetrag) * 100) : null;
   const href = drilldownHref(query);
   return (

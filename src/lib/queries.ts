@@ -7,8 +7,10 @@ import {
   type ForecastResult,
   type ScenarioConfig,
 } from "./forecast";
-import { addMonths, startOfDayUTC, todayUTC } from "./dates";
-import { getForecastBudgetItems } from "./budgets";
+import { addDays, addMonths, startOfDayUTC, todayUTC } from "./dates";
+import { occurrencesBetween } from "./recurrence";
+import { averageDelayDays, budgetRestEvents, scheduleOpenItems } from "./plan-events";
+import type { BudgetPeriod as BudgetPeriodT } from "./budget";
 import { budgetAnnualCents, type BudgetPeriod } from "./budget";
 
 /**
@@ -76,21 +78,89 @@ export const getAccountsWithBalance = cache(async (): Promise<AccountWithBalance
   }));
 });
 
-/** Offene (unbezahlte) Posten als datumsgenaue Einmal-Zahlungen für den Forecast. */
-export async function getOpenItemOneOffs(): Promise<ForecastOneOff[]> {
-  const items = await prisma.openItem.findMany({ where: { paid: false } });
-  const out: ForecastOneOff[] = [];
-  for (const i of items) {
-    const open = i.amount - i.paidAmount; // nur der offene Restbetrag zählt
-    if (open <= 0) continue;
-    out.push({
-      date: i.dueDate,
-      amount: i.kind === "RECEIVABLE" ? open : -open,
-      categoryId: i.categoryId,
-    });
-  }
-  return out;
+/** Ø Zahlungsverzug bezahlter Forderungen der letzten 12 Monate (Tage). */
+export const getReceivableDelayDays = cache(async (): Promise<number> => {
+  const since = addMonths(todayUTC(), -12);
+  const paid = await prisma.openItem.findMany({
+    where: { kind: "RECEIVABLE", paid: true, paidDate: { gte: since } },
+    select: { dueDate: true, paidDate: true },
+  });
+  return averageDelayDays(paid.filter((p) => p.paidDate).map((p) => ({ dueDate: p.dueDate, paidDate: p.paidDate! })));
+});
+
+export interface PlanEvents {
+  /** Aktive Planposten (wiederkehrend), ohne Geldtransfers. */
+  planned: {
+    id: string; name: string; amount: number; recurrence: import("./recurrence").Recurrence;
+    interval: number; startDate: Date; endDate: Date | null; categoryId: string | null;
+  }[];
+  /** Offene Posten, realistisch terminiert (siehe plan-events.ts). */
+  openItems: ForecastOneOff[];
+  /** Restbudgets je Tag (Budget − Ist − Planposten − offene Posten). */
+  budgetRest: ForecastOneOff[];
+  /** Verwendeter Ø Zahlungsverzug für überfällige Forderungen (Tage). */
+  delayDays: number;
 }
+
+/**
+ * Alle künftigen Planbewegungen bis horizonEnd (inklusive) – die EINE Quelle
+ * für Prognose, 13-Wochen-Vorschau, Monatsmatrix und Zellen-Details (ADR-0006).
+ */
+export const getPlanEvents = cache(async (horizonEndISO: string): Promise<PlanEvents> => {
+  const today = todayUTC();
+  const horizonEnd = startOfDayUTC(new Date(`${horizonEndISO}T00:00:00.000Z`));
+  const monthStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
+  const [plannedRaw, openRaw, budgets, actualAgg, uncatIn, categories, transferIds, delayDays] = await Promise.all([
+    prisma.plannedItem.findMany({ where: { active: true } }),
+    prisma.openItem.findMany({ where: { paid: false } }),
+    prisma.budget.findMany({
+      where: { deletedAt: null, active: true, OR: [{ categoryId: null }, { category: { deletedAt: null } }] },
+      select: { kind: true, amount: true, period: true, startDate: true, endDate: true, categoryId: true },
+    }),
+    prisma.transaction.groupBy({
+      by: ["categoryId"],
+      where: { bookingDate: { gte: monthStart, lt: addDays(today, 1) }, account: INCLUDED_ACCOUNT, categoryId: { not: null } },
+      _sum: { amount: true },
+    }),
+    prisma.transaction.aggregate({
+      where: { bookingDate: { gte: monthStart, lt: addDays(today, 1) }, account: INCLUDED_ACCOUNT, categoryId: null, amount: { gt: 0 } },
+      _sum: { amount: true },
+    }),
+    prisma.category.findMany({ select: { id: true, parentId: true } }),
+    getTransferCategoryIds(),
+    getReceivableDelayDays(),
+  ]);
+  const notTransfer = (c: string | null | undefined) => !(c && transferIds.has(c));
+  const planned = plannedRaw.filter((p) => notTransfer(p.categoryId)).map((p) => ({
+    id: p.id, name: p.name, amount: p.amount, recurrence: p.recurrence, interval: p.interval,
+    startDate: p.startDate, endDate: p.endDate, categoryId: p.categoryId,
+  }));
+  const openItems = scheduleOpenItems(
+    openRaw.filter((o) => notTransfer(o.categoryId)),
+    today,
+    delayDays,
+  );
+  // Deckung für das Restbudget: Planposten-Termine (ab heute) + offene Posten.
+  const plannedOccurrences: ForecastOneOff[] = [];
+  for (const p of planned) {
+    for (const date of occurrencesBetween(p, today, horizonEnd)) {
+      plannedOccurrences.push({ date, amount: p.amount, categoryId: p.categoryId });
+    }
+  }
+  const budgetRest = budgetRestEvents({
+    budgets: budgets.map((b) => ({ ...b, period: b.period as BudgetPeriodT })),
+    today,
+    horizonEnd,
+    actualThisMonth: new Map(
+      actualAgg.filter((a) => a.categoryId && notTransfer(a.categoryId)).map((a) => [a.categoryId!, a._sum.amount ?? 0]),
+    ),
+    uncategorizedInflowThisMonth: uncatIn._sum.amount ?? 0,
+    plannedEvents: [...plannedOccurrences, ...openItems],
+    parentOf: new Map(categories.map((c) => [c.id, c.parentId])),
+    transferIds,
+  });
+  return { planned, openItems, budgetRest, delayDays };
+});
 
 /** Lädt die Szenario-Konfiguration (inkl. kategoriespezifischer Faktoren) oder undefined. */
 export async function getScenarioConfig(scenarioId?: string): Promise<ScenarioConfig | undefined> {
@@ -112,42 +182,19 @@ export async function getScenarioConfig(scenarioId?: string): Promise<ScenarioCo
 
 /** Baut die Liquiditätsvorschau über einen Horizont (Tage) aus den DB-Daten. */
 export const getForecast = cache(async (horizonDays = 90, scenarioId?: string): Promise<ForecastResult> => {
-  const [startBalance, plannedRaw, oneOffsRaw, scenario, budgetItemsRaw, transferIds] = await Promise.all([
+  const today = todayUTC();
+  const [startBalance, events, scenario] = await Promise.all([
     getTotalBalanceCents(),
-    prisma.plannedItem.findMany({ where: { active: true } }),
-    getOpenItemOneOffs(),
+    getPlanEvents(addDays(today, Math.max(1, Math.floor(horizonDays))).toISOString().slice(0, 10)),
     getScenarioConfig(scenarioId),
-    getForecastBudgetItems(),
-    getTransferCategoryIds(),
   ]);
-
-  // Geldtransfers sind netto null über alle einbezogenen Konten und dürfen die
-  // Gesamt-Liquiditätsvorschau NICHT verändern (konsistent mit getCashflowMatrix).
-  const notTransfer = (categoryId: string | null | undefined) => !(categoryId && transferIds.has(categoryId));
-  const planned = plannedRaw.filter((p) => notTransfer(p.categoryId));
-  const oneOffs = oneOffsRaw.filter((o) => notTransfer(o.categoryId));
-  const budgetItems = budgetItemsRaw.filter((b) => notTransfer(b.categoryId));
-
   return buildForecast({
     startBalanceCents: startBalance,
-    today: todayUTC(),
+    today,
     horizonDays,
-    oneOffs,
     scenario,
-    plannedItems: [
-      ...planned.map((p) => ({
-        id: p.id,
-        name: p.name,
-        amount: p.amount,
-        recurrence: p.recurrence,
-        interval: p.interval,
-        startDate: p.startDate,
-        endDate: p.endDate,
-        categoryId: p.categoryId,
-      })),
-      // Budgets mit „In Prognose einplanen" als zusätzliche Planposten.
-      ...budgetItems,
-    ],
+    plannedItems: events.planned,
+    oneOffs: [...events.openItems, ...events.budgetRest],
   });
 });
 

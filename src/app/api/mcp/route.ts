@@ -1,30 +1,21 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { agentKpis, agentForecast, agentOpenItemsAging, agentTax, agentBudgets, agentSummary } from "@/lib/agent";
+import { MCP_TOOLS, callMcpTool } from "@/lib/mcp-tools";
+import { revalidatePath } from "next/cache";
 import { baseUrl, resourceUrl, verifyAccessToken } from "@/lib/oauth";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 // Remote-MCP-Server (Streamable HTTP, JSON-RPC) für claude.ai-Connectoren.
-// Gibt AUSSCHLIESSLICH aggregierte, nicht-identifizierende Daten aus (siehe
-// src/lib/agent.ts). Zugriff per OAuth 2.1 (Bearer-JWT, siehe /api/oauth/*) –
+// Lese- UND Schreibzugriff auf alle Planungsdaten (ADR-0007, Werkzeuge in
+// src/lib/mcp-tools.ts). Löschen nur weich, IBANs maskiert, keine Zugangsdaten. Zugriff per OAuth 2.1 (Bearer-JWT, siehe /api/oauth/*) –
 // claude.ai richtet den Connector darüber ein. Als Fallback wird weiterhin ein
 // statisches MCP_TOKEN akzeptiert (Authorization: Bearer <token> oder ?token=).
 // URL: https://<host>/api/mcp
 
 const PROTOCOL_VERSION = "2025-06-18";
 
-const TOOLS = [
-  { name: "get_liquidity_kpis", description: "Aktuelle Liquiditäts-Kennzahlen (verfügbare Liquidität, Ø Einnahmen/Ausgaben pro Monat, Netto, Reichweite/Runway in Monaten, offene Forderungen/Verbindlichkeiten, Working Capital). Aggregiert, in EUR.", fn: agentKpis },
-  { name: "get_forecast", description: "Rollierende 13-Wochen-Liquiditätsvorschau (Start/Ende/Netto je Woche), Tiefpunkt, Unterschreitung der Mindestliquidität und 180-Tage-Prognose. Aggregiert, in EUR.", fn: agentForecast },
-  { name: "get_open_items_aging", description: "Offene Forderungen inkl. Altersstruktur (Aging), DSO, Überfälligkeit sowie Klumpenrisiko (Top-Debitoren ANONYMISIERT als Rang/Anteil, HHI). Aggregiert, in EUR.", fn: agentOpenItemsAging },
-  { name: "get_tax_preview", description: "Umsatzsteuer-Vorschau je Voranmeldungs-Periode (Fälligkeit, USt auf Erlöse, Vorsteuer, Zahllast). Aggregiert, in EUR.", fn: agentTax },
-  { name: "get_budgets", description: "Budget-Status des laufenden Monats: Ist/Soll/Hochrechnung je Kategorie, Auslastung, wie viele Budgets über Limit bzw. nah dran. Aggregiert, in EUR.", fn: agentBudgets },
-  { name: "get_summary", description: "Gesamtüberblick: KPIs + Forecast + Aging + Steuer + Budgets in einem Aufruf. Aggregiert, in EUR.", fn: agentSummary },
-] as const;
-
-const EMPTY_SCHEMA = { type: "object", properties: {}, additionalProperties: false };
 
 function matchesStaticToken(provided: string): boolean {
   const expected = process.env.MCP_TOKEN;
@@ -85,8 +76,12 @@ export async function POST(req: NextRequest) {
       return rpcResult(id, {
         protocolVersion: (params?.protocolVersion as string) || PROTOCOL_VERSION,
         capabilities: { tools: {} },
-        serverInfo: { name: "gollenstede-liquiditaet", version: "1.0.0" },
-        instructions: "Liefert ausschließlich aggregierte, anonymisierte Liquiditätskennzahlen (keine Namen/IBANs/Einzelbuchungen).",
+        serverInfo: { name: "gollenstede-liquiditaet", version: "2.0.0" },
+        instructions:
+          "Finanzplanung des Büros Gollenstede: Lesen (Kennzahlen, Umsätze, Budgets, Planposten, offene Posten, Szenarien, Monatsmatrix, Plan/Ist) " +
+          "und Schreiben (Budgets, Planposten, Kategorien, Regeln, Kategorie von Umsätzen, offene Posten, Szenarien, Planungs-Einstellungen). " +
+          "Beträge in EUR. Budgets fließen automatisch als Restbudget in die Prognose – nicht zusätzlich als Planposten anlegen. " +
+          "Löschen ist immer weich (Papierkorb bzw. deaktivieren). Vor Schreibaktionen die betroffenen Objekte mit list_* prüfen.",
       });
 
     case "notifications/initialized":
@@ -99,22 +94,23 @@ export async function POST(req: NextRequest) {
 
     case "tools/list":
       return rpcResult(id, {
-        tools: TOOLS.map((t) => ({ name: t.name, description: t.description, inputSchema: EMPTY_SCHEMA })),
+        tools: MCP_TOOLS.map((t) => ({
+          name: t.name,
+          description: t.description,
+          inputSchema: t.inputSchema,
+          annotations: { readOnlyHint: !t.write, destructiveHint: false },
+        })),
       });
 
     case "tools/call": {
       const name = params?.name as string;
-      const tool = TOOLS.find((t) => t.name === name);
-      if (!tool) return rpcError(id, -32602, `Unbekanntes Tool: ${name}`);
-      try {
-        const data = await tool.fn();
-        return rpcResult(id, { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] });
-      } catch (err) {
-        return rpcResult(id, {
-          content: [{ type: "text", text: `Fehler: ${(err as Error).message}` }],
-          isError: true,
-        });
+      const result = await callMcpTool(name, params?.arguments);
+      if (!result.ok) {
+        return rpcResult(id, { content: [{ type: "text", text: `Fehler: ${result.error}` }], isError: true });
       }
+      // Nach Schreibaktionen alle Seiten neu rendern lassen.
+      if (MCP_TOOLS.find((t) => t.name === name)?.write) revalidatePath("/", "layout");
+      return rpcResult(id, { content: [{ type: "text", text: JSON.stringify(result.data, null, 2) }] });
     }
 
     default:

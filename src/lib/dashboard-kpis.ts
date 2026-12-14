@@ -6,7 +6,7 @@ import { getForecast, INCLUDED_ACCOUNT } from "./queries";
 import { getConcentration } from "./concentration";
 import { getVatForecast } from "./tax";
 import { getTransferCategoryIds } from "./queries";
-import { todayUTC, addMonths, addDays } from "./dates";
+import { todayUTC, addMonths, addDays, isoDate } from "./dates";
 import { formatCents } from "./money";
 import { budgetCellColor, yearTimeOptions } from "./budget-color";
 
@@ -28,9 +28,11 @@ export interface KpiDescriptor {
   scaleBg?: string;
 }
 
-// Standardmäßig sichtbare KPIs (Reihenfolge = Anzeige). Der Rest ist über den
-// „KPIs anpassen"-Schalter zuschaltbar.
-export const DEFAULT_KPI_IDS = ["balance", "income3m", "expense3m", "runway", "workingCapital", "budgetIncome", "budgetExpense"];
+// Standardmäßig sichtbare KPIs (Reihenfolge = Anzeige): die vier Fragen, die
+// die Übersicht beantworten soll – Wie viel Geld ist da? Wird es knapp? Wie
+// läuft der Monat? Was steht noch aus? Der Rest ist über „KPIs anpassen"
+// zuschaltbar.
+export const DEFAULT_KPI_IDS = ["balance", "lowPoint13w", "monthExpected", "openReceivables"];
 
 const pct = (x: number) => `${Math.round(x * 100)} %`;
 const days = (n: number | null) => (n == null ? "–" : `${n} Tage`);
@@ -89,6 +91,14 @@ export async function getDashboardKpis(scenarioId?: string): Promise<KpiDescript
   const coverage = kpis.openPayables > 0 ? (kpis.currentBalance + kpis.openReceivables) / kpis.openPayables : null;
   const expenseRatio = kpis.avgMonthlyIncome > 0 ? kpis.avgMonthlyExpense / kpis.avgMonthlyIncome : null;
   const nextVat = vat.periods.find((p) => p.dueDate.getTime() >= today.getTime());
+  // Erwartetes Monatsergebnis = Ist bisher + geplanter Rest bis Monatsende
+  // (Planposten, offene Posten, Restbudgets – dieselbe Quelle wie die Prognose).
+  const nextMonthISO = isoDate(addMonths(curStart, 1));
+  const todayISO = isoDate(today);
+  const planRest = fc90.points
+    .filter((p) => p.date > todayISO && p.date < nextMonthISO)
+    .reduce((s, p) => s + p.inflow - p.outflow, 0);
+  const monthExpected = incMTD - expMTD + planRest;
 
   const list: KpiDescriptor[] = [
     // --- Bestand & Basis ---
@@ -96,20 +106,21 @@ export async function getDashboardKpis(scenarioId?: string): Promise<KpiDescript
     { id: "income3m", label: "Ø Einnahmen / Monat", value: formatCents(kpis.avgMonthlyIncome), tone: "positive", hint: "letzte 3 Monate", href: "/drilldown?metric=income3m" },
     { id: "expense3m", label: "Ø Ausgaben / Monat", value: formatCents(-kpis.avgMonthlyExpense), hint: "letzte 3 Monate", href: "/drilldown?metric=expense3m" },
     { id: "netMonthly", label: "Netto-Cashflow / Monat", value: formatCents(kpis.netMonthly), tone: kpis.netMonthly < 0 ? "negative" : "positive", hint: "Ø Einnahmen − Ausgaben" },
-    { id: "runway", label: "Reichweite", value: kpis.runwayMonths == null ? "∞" : `${kpis.runwayMonths} Mon.`, tone: kpis.runwayMonths != null && kpis.runwayMonths < 6 ? "warning" : "default", href: "/drilldown?metric=runway" },
-    { id: "workingCapital", label: "Working Capital", value: formatCents(kpis.workingCapital), tone: kpis.workingCapital < 0 ? "negative" : "default", hint: "Saldo + Ford. − Verb.", href: "/drilldown?metric=workingCapital" },
+    { id: "runway", label: "Reichweite", value: kpis.runwayMonths == null ? "unbegrenzt" : `${kpis.runwayMonths} Mon.`, hint: kpis.runwayMonths == null ? "Einnahmen ≥ Ausgaben (Ø 3 Mon.)" : "bei Ø Netto-Abfluss", tone: kpis.runwayMonths != null && kpis.runwayMonths < 6 ? "warning" : "default", href: "/drilldown?metric=runway" },
+    { id: "workingCapital", label: "Nettoumlaufvermögen", value: formatCents(kpis.workingCapital), tone: kpis.workingCapital < 0 ? "negative" : "default", hint: "Saldo + Ford. − Verb.", href: "/drilldown?metric=workingCapital" },
 
     // --- Monat laufend ---
     { id: "incomeMTD", label: "Einnahmen (Monat)", value: formatCents(incMTD), tone: "positive", hint: "laufender Monat" },
     { id: "expenseMTD", label: "Ausgaben (Monat)", value: formatCents(-expMTD), hint: "laufender Monat" },
+    { id: "monthExpected", label: "Monatsergebnis (erwartet)", value: formatCents(monthExpected), tone: monthExpected < 0 ? "negative" : "positive", hint: `Ist ${formatCents(incMTD - expMTD)} + Plan Rest`, href: "/plan-actual" },
     { id: "netMTD", label: "Netto (Monat)", value: formatCents(incMTD - expMTD), tone: incMTD - expMTD < 0 ? "negative" : "positive", hint: "laufender Monat" },
     { id: "incomeGrowth", label: "Umsatzwachstum (MoM)", value: incomeGrowth == null ? "–" : `${incomeGrowth >= 0 ? "+" : ""}${Math.round(incomeGrowth * 100)} %`, tone: incomeGrowth == null ? "default" : incomeGrowth < 0 ? "negative" : "positive", hint: "ggü. Vormonat" },
     { id: "expenseRatio", label: "Ausgabenquote", value: expenseRatio == null ? "–" : pct(expenseRatio), tone: expenseRatio != null && expenseRatio > 1 ? "negative" : "default", hint: "Ausgaben / Einnahmen" },
 
     // --- Forderungen / Verbindlichkeiten ---
-    { id: "openReceivables", label: "Offene Forderungen", value: formatCents(kpis.openReceivables), hint: `${rec.count} offen`, href: "/receivables" },
+    { id: "openReceivables", label: "Offene Forderungen", value: formatCents(kpis.openReceivables), tone: rec.overdueOpen > 0 ? "warning" : "default", hint: rec.overdueOpen > 0 ? `davon ${formatCents(rec.overdueOpen)} überfällig` : `${rec.count} offen`, href: "/receivables" },
     { id: "overdueReceivables", label: "Überfällige Forderungen", value: formatCents(rec.overdueOpen), tone: rec.overdueOpen > 0 ? "warning" : "default", href: "/receivables" },
-    { id: "dso", label: "Debitorenlaufzeit (DSO)", value: days(rec.dsoDays), hint: "Ø Zahlungsdauer", href: "/receivables" },
+    { id: "dso", label: "Ø Zahlungsdauer (DSO)", value: days(rec.dsoDays), hint: "Ø Zahlungsdauer", href: "/receivables" },
     { id: "openPayables", label: "Offene Verbindlichkeiten", value: formatCents(kpis.openPayables), href: "/open-items" },
     { id: "payables30", label: "Fällig in 30 Tagen", value: formatCents(payables30), tone: payables30 > kpis.currentBalance ? "warning" : "default", hint: "Verbindlichkeiten", href: "/calendar" },
     { id: "coverage", label: "Liquiditätsdeckung", value: coverage == null ? "∞" : `${coverage.toFixed(1)}×`, tone: coverage != null && coverage < 1 ? "negative" : "default", hint: "(liquide + Ford.) / Verb." },
@@ -117,7 +128,7 @@ export async function getDashboardKpis(scenarioId?: string): Promise<KpiDescript
     // --- Prognose ---
     { id: "forecast30", label: "Prognose Liquidität 30 T", value: formatCents(fc30.endBalance), tone: fc30.endBalance < planning.minLiquidityCents ? "warning" : "default", hint: "in 30 Tagen", href: "/forecast" },
     { id: "forecast90", label: "Prognose Liquidität 90 T", value: formatCents(fc90.endBalance), tone: fc90.endBalance < planning.minLiquidityCents ? "warning" : "default", hint: "in 90 Tagen", href: "/forecast" },
-    { id: "lowPoint13w", label: "Tiefpunkt 13 Wochen", value: low ? formatCents(low.endLiquidity) : "–", tone: low && low.endLiquidity < planning.minLiquidityCents ? "negative" : "default", hint: low ? low.label : undefined, href: "/forecast" },
+    { id: "lowPoint13w", label: "Tiefster Stand (13 Wochen)", value: low ? formatCents(low.endLiquidity) : "–", tone: low && low.endLiquidity < planning.minLiquidityCents ? "negative" : "default", hint: low ? low.label : undefined, href: "/forecast" },
     { id: "minBuffer", label: "Liquiditätspuffer", value: formatCents(buffer), tone: buffer < 0 ? "negative" : "default", hint: "über Mindestbestand", href: "/planning" },
 
     // --- Steuer & Risiko ---
@@ -153,7 +164,7 @@ export async function getDashboardKpis(scenarioId?: string): Promise<KpiDescript
 export const KPI_GROUP: Record<string, string> = {
   balance: "Bestand & Basis", income3m: "Bestand & Basis", expense3m: "Bestand & Basis",
   netMonthly: "Bestand & Basis", runway: "Bestand & Basis", workingCapital: "Bestand & Basis",
-  incomeMTD: "Monat (laufend)", expenseMTD: "Monat (laufend)", netMTD: "Monat (laufend)",
+  monthExpected: "Monat (laufend)", incomeMTD: "Monat (laufend)", expenseMTD: "Monat (laufend)", netMTD: "Monat (laufend)",
   incomeGrowth: "Monat (laufend)", expenseRatio: "Monat (laufend)",
   openReceivables: "Forderungen & Verbindlichkeiten", overdueReceivables: "Forderungen & Verbindlichkeiten",
   dso: "Forderungen & Verbindlichkeiten", openPayables: "Forderungen & Verbindlichkeiten",

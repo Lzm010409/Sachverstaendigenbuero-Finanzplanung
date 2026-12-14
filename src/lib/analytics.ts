@@ -681,7 +681,13 @@ export async function getBudgetStatus(monthOffset = 0): Promise<BudgetStatus> {
     monthLabel: `${MONTHS_LONG[monthStart.getUTCMonth()]} ${monthStart.getUTCFullYear()}`,
     daysElapsed,
     daysInMonth,
-    rows: rows.sort((a, b) => b.projectedPct - a.projectedPct),
+    // Ausgaben zuerst, sortiert nach erwarteter Überschreitung in € (größte
+    // Abweichung oben); danach Einnahmen.
+    rows: rows.sort((a, b) =>
+      a.kind !== b.kind
+        ? a.kind === "EXPENSE" ? -1 : 1
+        : (b.projected - b.monthlyBudget) - (a.projected - a.monthlyBudget),
+    ),
     totalExpenseBudget: expenseRows.reduce((s, r) => s + r.monthlyBudget, 0),
     totalExpenseActual: expenseRows.reduce((s, r) => s + r.actual, 0),
     overCount: expenseRows.filter((r) => r.status === "over").length,

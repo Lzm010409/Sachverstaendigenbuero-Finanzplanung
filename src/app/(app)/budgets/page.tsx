@@ -9,6 +9,7 @@ import { groupRowsByCategoryGroup, sumBy, type CatNode } from "@/lib/category-tr
 import { TransferMenu } from "@/components/transfer-menu";
 import type { CatOption } from "../categories/category-forms";
 import { BudgetForm, BudgetRow, DeleteBudgetButton, type BudgetView } from "./budget-forms";
+import { NewItemPanel } from "@/components/new-item-panel";
 
 export const dynamic = "force-dynamic";
 
@@ -183,17 +184,18 @@ export default async function BudgetsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-slate-900">Budgets &amp; geplante Ausgaben</h1>
+        <h1 className="text-2xl font-bold text-slate-900">Budgets</h1>
         <p className="text-sm text-slate-500">
-          Budgets sind eigenständig – mit Titel, Betrag, Rhythmus und optionalem Zeitraum. Die
-          Verknüpfung zu einer Kategorie ist optional; mehrere Budgets je Kategorie werden addiert.
+          Ein Budget ist dein <strong>Soll je Kategorie</strong> (z. B. 600 € Kfz pro Monat). Es dient als Maßstab
+          für Soll/Ist und fließt automatisch als Restbudget in die Prognose: Budget minus bereits gebuchter
+          Umsätze, Planposten und offener Posten. Für Zahlungen mit festem Datum den Reiter „Planposten" nutzen.
+          Mehrere Budgets je Kategorie werden addiert.
         </p>
       </div>
 
-      <div className="card">
-        <h2 className="mb-4 text-sm font-semibold text-slate-700">Neues Budget</h2>
+      <NewItemPanel title="Neues Budget">
         <BudgetForm categories={categories} />
-      </div>
+      </NewItemPanel>
 
       <div className="card space-y-6">
         <h2 className="text-sm font-semibold text-slate-700">Bestehende Budgets</h2>

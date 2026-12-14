@@ -8,6 +8,7 @@ import {
   toggleActiveScenario,
 } from "@/app/actions/scenarios";
 import { ScenarioForm } from "./scenario-form";
+import { NewItemPanel } from "@/components/new-item-panel";
 
 export const dynamic = "force-dynamic";
 
@@ -39,10 +40,9 @@ export default async function ScenariosPage() {
         wieder abschaltbar.
       </p>
 
-      <div className="card">
-        <h2 className="mb-4 text-sm font-semibold text-slate-700">Neues Szenario</h2>
+      <NewItemPanel title="Neues Szenario">
         <ScenarioForm />
-      </div>
+      </NewItemPanel>
 
       {scenarios.length === 0 ? (
         <div className="card text-sm text-slate-400">Noch keine Szenarien.</div>

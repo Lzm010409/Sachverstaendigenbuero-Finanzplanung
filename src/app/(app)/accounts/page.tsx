@@ -13,6 +13,7 @@ import { AccountForm } from "./account-form";
 import { DangerButton } from "./danger-button";
 import { PageAlerts } from "@/components/page-alerts";
 import { SortableTh } from "@/components/sortable-th";
+import { NewItemPanel } from "@/components/new-item-panel";
 
 export const dynamic = "force-dynamic";
 
@@ -71,10 +72,9 @@ export default async function AccountsPage({
 
       <PageAlerts page="/accounts" />
 
-      <div className="card">
-        <h2 className="mb-4 text-sm font-semibold text-slate-700">Neues Konto</h2>
+      <NewItemPanel title="Neues Konto">
         <AccountForm />
-      </div>
+      </NewItemPanel>
 
       <div className="card">
         <div className="mb-3 flex items-center justify-between">

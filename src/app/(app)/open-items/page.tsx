@@ -11,6 +11,7 @@ import { Pagination, clampPageSize } from "@/components/pagination";
 import { PageAlerts } from "@/components/page-alerts";
 import { FilterMemory, ClearFiltersLink, AutoFilterForm } from "@/components/filter-memory";
 import { SortableTh } from "@/components/sortable-th";
+import { NewItemPanel } from "@/components/new-item-panel";
 
 export const dynamic = "force-dynamic";
 
@@ -139,10 +140,9 @@ export default async function OpenItemsPage({
         {kpi("/open-items?status=overdue", sp.status === "overdue", "Überfällig", String(overdueCount), "text-amber-600")}
       </div>
 
-      <div className="card">
-        <h2 className="mb-4 text-sm font-semibold text-slate-700">Neuer Posten</h2>
+      <NewItemPanel title="Neuer Posten">
         <OpenItemForm categories={categories.map((c) => ({ id: c.id, name: c.name, kind: c.kind, parentId: c.parentId, isGroup: c.isGroup }))} />
-      </div>
+      </NewItemPanel>
 
       <div className="card">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">

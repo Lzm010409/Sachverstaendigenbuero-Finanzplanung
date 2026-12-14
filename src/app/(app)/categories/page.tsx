@@ -10,6 +10,7 @@ import type { AccountOpt } from "./rule-builder";
 import { isValidTree, type Node } from "@/lib/rule-expr";
 import { ConfirmSubmit } from "@/components/confirm-submit";
 import { SortableTh } from "@/components/sortable-th";
+import { NewItemPanel } from "@/components/new-item-panel";
 
 export const dynamic = "force-dynamic";
 
@@ -266,20 +267,16 @@ export default async function CategoriesPage({
     <div className="space-y-6">
       <h1 className="text-2xl font-bold text-slate-900">Kategorien &amp; Regeln</h1>
 
-      <div className="grid gap-4 md:grid-cols-2">
-        <div className="card">
-          <h2 className="mb-4 text-sm font-semibold text-slate-700">Neue Kategorie</h2>
+      <div className="grid items-start gap-4 md:grid-cols-2">
+        <NewItemPanel title="Neue Kategorie">
           <CategoryForm groups={groups} />
-        </div>
-        <div className="card">
-          <h2 className="mb-1 text-sm font-semibold text-slate-700">Neue Überkategorie</h2>
-          <p className="mb-3 text-xs text-slate-400">
-            Bündelt mehrere Kategorien zu einer Klammer. Auf eine Überkategorie wird nichts gebucht –
-            keine Umsätze, Regeln, Planposten oder Budgets. Ihre Summe ergibt sich aus den enthaltenen
-            Kategorien.
-          </p>
+        </NewItemPanel>
+        <NewItemPanel
+          title="Neue Überkategorie"
+          hint="Bündelt mehrere Kategorien zu einer Klammer. Auf eine Überkategorie wird nichts gebucht – keine Umsätze, Regeln, Planposten oder Budgets. Ihre Summe ergibt sich aus den enthaltenen Kategorien."
+        >
           <CategoryGroupForm />
-        </div>
+        </NewItemPanel>
       </div>
 
       {vorschlaege.length > 0 && (

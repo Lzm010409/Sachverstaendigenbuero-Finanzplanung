@@ -92,10 +92,6 @@ export function BudgetForm({ categories }: { categories: CatOption[] }) {
         <label className="label">Gültig bis</label>
         <input name="endDate" type="date" className="input" />
       </div>
-      <label className="col-span-full flex items-center gap-2 text-sm text-slate-600">
-        <input type="checkbox" name="includeInForecast" className="h-4 w-4 rounded border-slate-300" />
-        In Liquiditätsprognose einplanen
-      </label>
       {state?.error && <p className="col-span-full text-sm text-red-600">{state.error}</p>}
       <div className="col-span-full">
         <button type="submit" className="btn-primary w-full sm:w-auto" disabled={pending}>
@@ -103,9 +99,8 @@ export function BudgetForm({ categories }: { categories: CatOption[] }) {
         </button>
       </div>
       <p className="col-span-full text-xs text-slate-400">
-        Aktiviert fließt das Budget als wiederkehrender Planposten (im Rhythmus, innerhalb Gültig-ab/bis)
-        in Prognose, 13-Wochen-Vorschau und Übersicht ein. Standard aus, um Doppelzählung mit echten
-        Umsätzen/Planposten zu vermeiden.
+        Budgets fließen automatisch als <strong>Restbudget</strong> in die Prognose: je Monat Budget minus bereits
+        gebuchte Umsätze, Planposten und offene Posten derselben Kategorie. Doppelzählung ist damit ausgeschlossen.
       </p>
     </form>
   );
@@ -174,10 +169,6 @@ export function BudgetRow({ budget, categories }: { budget: BudgetView; categori
         <label className="label">Gültig bis</label>
         <input name="endDate" type="date" className="input py-1 text-sm" defaultValue={budget.endDate ?? ""} />
       </div>
-      <label className="col-span-full flex items-center gap-2 text-sm text-slate-600">
-        <input type="checkbox" name="includeInForecast" defaultChecked={budget.includeInForecast} className="h-4 w-4 rounded border-slate-300" />
-        in Prognose einplanen
-      </label>
       {state?.error && <p className="col-span-full text-sm text-red-600">{state.error}</p>}
       <div className="col-span-full flex flex-wrap gap-2">
         <button type="submit" className="btn-primary px-3 py-1 text-sm" disabled={pending}>

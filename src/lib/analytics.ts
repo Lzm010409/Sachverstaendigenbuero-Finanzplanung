@@ -1,9 +1,10 @@
 import { prisma } from "./db";
 import type { CatNode } from "./category-tree";
 import { addDays, addMonths, isoDate, startOfDayUTC, todayUTC } from "./dates";
-import { getScenarioConfig, getTotalBalanceCents, getTransferCategoryIds, INCLUDED_ACCOUNT } from "./queries";
-import { getBudgetAnnualByCategory, getForecastBudgetItems } from "./budgets";
+import { getPlanEvents, getScenarioConfig, getTotalBalanceCents, getTransferCategoryIds, INCLUDED_ACCOUNT } from "./queries";
+import { getBudgetAnnualByCategory } from "./budgets";
 import { budgetAnnualCents, isBudgetActiveOn } from "./budget";
+import { budgetRowStatus, isFixedCostPattern, projectMonthEnd } from "./budget-projection";
 
 export type Granularity = "week" | "month" | "year";
 
@@ -320,14 +321,14 @@ export async function getCashflowMatrix(
   // Ist-Summen des laufenden Kalenderjahres je Kategorie (für die Jahresbudget-
   // Erreichung), unabhängig vom angezeigten Fenster.
   const yearStart = new Date(Date.UTC(today.getUTCFullYear(), 0, 1));
-  const [categories, txs, planned, openItems, balance, yearAgg, budgetByCat, budgetForecast, transferIds] = await Promise.all([
+  const lastDay = addDays(rangeEnd, -1);
+  const [categories, txs, planEvents, balance, yearAgg, budgetByCat, transferIds] = await Promise.all([
     prisma.category.findMany({ where: { deletedAt: null } }),
     prisma.transaction.findMany({
       where: { bookingDate: { gte: rangeStart, lt: rangeEnd }, account: INCLUDED_ACCOUNT },
       select: { categoryId: true, amount: true, bookingDate: true },
     }),
-    prisma.plannedItem.findMany({ where: { active: true } }),
-    prisma.openItem.findMany({ where: { paid: false } }),
+    getPlanEvents(isoDate(lastDay.getTime() > today.getTime() ? lastDay : today)),
     getTotalBalanceCents(),
     prisma.transaction.groupBy({
       by: ["categoryId"],
@@ -335,7 +336,6 @@ export async function getCashflowMatrix(
       _sum: { amount: true },
     }),
     getBudgetAnnualByCategory(today),
-    getForecastBudgetItems(today),
     getTransferCategoryIds(),
   ]);
   const yearByCat = new Map(yearAgg.map((a) => [a.categoryId!, a._sum.amount ?? 0]));
@@ -351,33 +351,18 @@ export async function getCashflowMatrix(
     categoryId: string | null;
   }
   const futureEvents: Ev[] = [];
-  for (const p of planned) {
-    if (p.categoryId && transferIds.has(p.categoryId)) continue; // Transfers neutral
-    for (const date of occurrencesBetween(p, tomorrow, addDays(rangeEnd, -1))) {
-      futureEvents.push({ date, amount: p.amount, categoryId: p.categoryId });
+  // Gemeinsame Planbewegungen (ADR-0006): Planposten ab morgen (heutige stecken
+  // ggf. schon im Ist), offene Posten realistisch terminiert, Restbudgets.
+  if (rangeEnd.getTime() > tomorrow.getTime()) {
+    for (const p of planEvents.planned) {
+      for (const date of occurrencesBetween(p, tomorrow, lastDay)) {
+        futureEvents.push({ date, amount: p.amount, categoryId: p.categoryId });
+      }
     }
-  }
-  // Budgets mit „In Prognose einplanen" – als wiederkehrende Planposten im
-  // Rhythmus, innerhalb ihres Gültigkeitszeitraums.
-  for (const b of budgetForecast) {
-    for (const date of occurrencesBetween(b, tomorrow, addDays(rangeEnd, -1))) {
-      futureEvents.push({ date, amount: b.amount, categoryId: b.categoryId });
+    for (const e of [...planEvents.openItems, ...planEvents.budgetRest]) {
+      if (e.date.getTime() >= rangeEnd.getTime()) continue;
+      futureEvents.push({ date: e.date, amount: e.amount, categoryId: e.categoryId ?? null });
     }
-  }
-  for (const oi of openItems) {
-    if (oi.categoryId && transferIds.has(oi.categoryId)) continue; // Transfers neutral
-    // Nur den noch offenen Rest als "geplant" ansetzen (bezahlter Teil steckt
-    // bereits als gebuchter Umsatz in `txs` = realisiert). Verhindert Doppel-
-    // zählung bei Teilzahlungen.
-    const remaining = oi.amount - oi.paidAmount;
-    if (remaining <= 0) continue;
-    const date = oi.dueDate.getTime() < today.getTime() ? today : startOfDayUTC(oi.dueDate);
-    if (date.getTime() >= rangeEnd.getTime()) continue;
-    futureEvents.push({
-      date,
-      amount: oi.kind === "RECEIVABLE" ? remaining : -remaining,
-      categoryId: oi.categoryId,
-    });
   }
 
   // Szenario-Faktoren nur auf die ZUKUNFT (geplante Bewegungen) anwenden –
@@ -605,7 +590,8 @@ export interface BudgetStatus {
 
 /**
  * Budget-Einhaltung im laufenden Monat: Ist-Wert je budgetierter Kategorie plus
- * Hochrechnung aufs Monatsende (linear nach verstrichenen Tagen). Für Ausgaben
+ * Hochrechnung aufs Monatsende (Fixkosten = Ist, variabel = Ist + Planrate für
+ * den Restmonat, siehe budget-projection.ts). Für Ausgaben
  * ist Überschreitung ein Risiko, für Einnahmen ist Zielerreichung positiv.
  */
 export async function getBudgetStatus(monthOffset = 0): Promise<BudgetStatus> {
@@ -618,7 +604,7 @@ export async function getBudgetStatus(monthOffset = 0): Promise<BudgetStatus> {
   // Vergangene Monate sind voll abgelaufen (Hochrechnung = Ist); der laufende
   // Monat wird linear hochgerechnet; künftige Monate haben (noch) kein Ist.
   const daysElapsed = isCurrent ? Math.min(daysInMonth, today.getUTCDate()) : isPast ? daysInMonth : 0;
-  const progress = Math.max(daysElapsed / daysInMonth, 1 / daysInMonth);
+  const progress = daysElapsed / daysInMonth;
   // Stichtag für die Budget-Gültigkeit: im laufenden Monat „heute", sonst Monatsanfang.
   const ref = isCurrent ? today : monthStart;
 
@@ -640,6 +626,23 @@ export async function getBudgetStatus(monthOffset = 0): Promise<BudgetStatus> {
     actualByCat.set(t.categoryId!, (actualByCat.get(t.categoryId!) ?? 0) + t.amount);
   }
 
+  // Fixkosten-Erkennung: Buchungen je Kategorie in den drei vollen Monaten vor
+  // dem betrachteten Monat. Höchstens eine Buchung je Monat = Fixkosten (z. B.
+  // Gehalt) → keine lineare Hochrechnung (ADR-0006).
+  const histStart = addMonths(monthStart, -3);
+  const hist = await prisma.transaction.findMany({
+    where: { bookingDate: { gte: histStart, lt: monthStart }, account: INCLUDED_ACCOUNT, categoryId: { not: null } },
+    select: { categoryId: true, bookingDate: true },
+  });
+  const countsByCat = new Map<string, number[]>();
+  for (const t of hist) {
+    const idx = (t.bookingDate.getUTCFullYear() - histStart.getUTCFullYear()) * 12 + t.bookingDate.getUTCMonth() - histStart.getUTCMonth();
+    if (idx < 0 || idx > 2) continue;
+    const arr = countsByCat.get(t.categoryId!) ?? [0, 0, 0];
+    arr[idx] += 1;
+    countsByCat.set(t.categoryId!, arr);
+  }
+
   // Mehrere Budgets je Kategorie zu einem Monatsbudget zusammenfassen (nur am
   // Stichtag gültige). Kategorie-Metadaten aus dem ersten Budget je Kategorie.
   const perCat = new Map<string, { monthlyBudget: number; name: string; color: string; kind: "INCOME" | "EXPENSE"; parentId: string | null }>();
@@ -655,16 +658,12 @@ export async function getBudgetStatus(monthOffset = 0): Promise<BudgetStatus> {
   const rows: BudgetStatusRow[] = [...perCat.entries()].map(([categoryId, c]) => {
     const monthlyBudget = c.monthlyBudget;
     const actual = Math.abs(actualByCat.get(categoryId) ?? 0);
-    const projected = Math.round(actual / progress);
+    const fixed = isFixedCostPattern(countsByCat.get(categoryId) ?? []);
+    // Künftige Monate haben kein Ist → Hochrechnung = Budget (neutral).
+    const projected = daysElapsed === 0 ? monthlyBudget : projectMonthEnd({ actual, monthlyBudget, progress, fixed });
     const pct = monthlyBudget > 0 ? actual / monthlyBudget : 0;
     const projectedPct = monthlyBudget > 0 ? projected / monthlyBudget : 0;
-    let status: "ok" | "warn" | "over";
-    if (c.kind === "EXPENSE") {
-      status = projectedPct > 1 ? "over" : projectedPct > 0.9 || pct > 0.9 ? "warn" : "ok";
-    } else {
-      // Einnahmen: Zielerreichung ist gut.
-      status = projectedPct >= 1 ? "over" : projectedPct >= 0.6 ? "warn" : "ok";
-    }
+    const status = budgetRowStatus(c.kind, projectedPct);
     return { categoryId, name: c.name, color: c.color, kind: c.kind, parentId: c.parentId, monthlyBudget, actual, projected, pct, projectedPct, status };
   });
 

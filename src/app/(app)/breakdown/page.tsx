@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { getCategoryBreakdown, type BreakdownRow, type Granularity } from "@/lib/analytics";
 import { formatCents } from "@/lib/money";
-import { budgetCellColor } from "@/lib/budget-color";
+import { budgetCellColor, periodTimeOptions, yearTimeOptions } from "@/lib/budget-color";
 import { GranularityToggle } from "@/components/granularity-toggle";
 import { PageAlerts } from "@/components/page-alerts";
 import { BreakdownRowInfo } from "./row-info";
@@ -56,7 +56,7 @@ function BreakdownDataRow({
             {r.values.map((v, i) => {
               // Ohne Buchung im Zeitraum keine Bewertung – eine leere Periode ist
               // weder gut noch schlecht (künftige Monate wären sonst pauschal grün/rot).
-              const bg = v === 0 ? undefined : budgetCellColor(Math.abs(v), periodBudget, isIncome);
+              const bg = v === 0 ? undefined : budgetCellColor(Math.abs(v), periodBudget, isIncome, periodTimeOptions(periods[i]));
               const from = periods[i].start.toISOString().slice(0, 10);
               const to = new Date(periods[i].end.getTime() - 86_400_000).toISOString().slice(0, 10);
               return (
@@ -77,8 +77,8 @@ function BreakdownDataRow({
             <td
               className="td whitespace-nowrap text-right font-semibold"
               style={
-                budgetCellColor(r.yearActual, r.annualBudget, isIncome)
-                  ? { backgroundColor: budgetCellColor(r.yearActual, r.annualBudget, isIncome) }
+                budgetCellColor(r.yearActual, r.annualBudget, isIncome, yearTimeOptions())
+                  ? { backgroundColor: budgetCellColor(r.yearActual, r.annualBudget, isIncome, yearTimeOptions()) }
                   : undefined
               }
             >
@@ -128,7 +128,7 @@ function Section({
   const sumBudget = budgeted.reduce((s, r) => s + r.annualBudget, 0);
   const sumActual = budgeted.reduce((s, r) => s + r.yearActual, 0);
   const sumPct = sumBudget > 0 ? Math.round((sumActual / sumBudget) * 100) : null;
-  const sumBg = budgetCellColor(sumActual, sumBudget, isIncomeSection);
+  const sumBg = budgetCellColor(sumActual, sumBudget, isIncomeSection, yearTimeOptions());
   // Budget-Auslastung je Zeitraum: Ist der budgetierten Kategorien gegen das
   // anteilige Perioden-Budget (Jahresbudget / Divisor: 12 Monat, 52 Woche, 1 Jahr).
   const periodBudgetTotal = sumBudget / divisor;
@@ -156,7 +156,7 @@ function Section({
       const gBudget = sumBy(g.rows, (r) => r.annualBudget);
       const gActual = sumBy(g.rows, (r) => r.yearActual);
       const gPct = gBudget > 0 ? Math.round((gActual / gBudget) * 100) : null;
-      const gBg = budgetCellColor(gActual, gBudget, isIncomeSection);
+      const gBg = budgetCellColor(gActual, gBudget, isIncomeSection, yearTimeOptions());
       const gPeriodBudget = gBudget > 0 ? gBudget / divisor : 0;
       return (
         <GroupTableSection
@@ -177,7 +177,7 @@ function Section({
               {gVals.map((v, i) => {
                 // Gleiche Farbskala wie bei den Einzelkategorien: das
                 // aufsummierte Jahresbudget der Gruppe anteilig je Periode.
-                const bg = v === 0 ? undefined : budgetCellColor(Math.abs(v), gPeriodBudget, isIncomeSection);
+                const bg = v === 0 ? undefined : budgetCellColor(Math.abs(v), gPeriodBudget, isIncomeSection, periodTimeOptions(periods[i]));
                 return (
                   <td
                     key={periods[i].key}
@@ -226,7 +226,7 @@ function Section({
           // Kategorien gegen das anteilige Perioden-Budget der Sektion.
           const bg = periodBudgetedSums[i] === 0
             ? undefined
-            : budgetCellColor(Math.abs(periodBudgetedSums[i]), periodBudgetTotal, isIncomeSection);
+            : budgetCellColor(Math.abs(periodBudgetedSums[i]), periodBudgetTotal, isIncomeSection, periodTimeOptions(periods[i]));
           return (
           <td
             key={periods[i].key}

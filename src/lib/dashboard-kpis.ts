@@ -8,7 +8,7 @@ import { getVatForecast } from "./tax";
 import { getTransferCategoryIds } from "./queries";
 import { todayUTC, addMonths, addDays } from "./dates";
 import { formatCents } from "./money";
-import { budgetCellColor } from "./budget-color";
+import { budgetCellColor, yearTimeOptions } from "./budget-color";
 
 export type KpiTone = "default" | "positive" | "negative" | "warning";
 
@@ -130,7 +130,7 @@ export async function getDashboardKpis(scenarioId?: string): Promise<KpiDescript
       label: "Budget Einnahmen (Ist/Soll)",
       value: budgetUtil.income.pct == null ? "–" : pct(budgetUtil.income.pct),
       tone: "default",
-      scaleBg: budgetCellColor(budgetUtil.income.actual, budgetUtil.income.budget, true),
+      scaleBg: budgetCellColor(budgetUtil.income.actual, budgetUtil.income.budget, true, yearTimeOptions()),
       hint: budgetUtil.income.budget > 0 ? `${formatCents(budgetUtil.income.actual)} / ${formatCents(budgetUtil.income.budget)}` : "kein Budget",
       href: "/breakdown",
     },
@@ -139,7 +139,7 @@ export async function getDashboardKpis(scenarioId?: string): Promise<KpiDescript
       label: "Budget Ausgaben (Ist/Soll)",
       value: budgetUtil.expense.pct == null ? "–" : pct(budgetUtil.expense.pct),
       tone: budgetUtil.expense.pct != null && budgetUtil.expense.pct > 1 ? "negative" : "default",
-      scaleBg: budgetCellColor(budgetUtil.expense.actual, budgetUtil.expense.budget, false),
+      scaleBg: budgetCellColor(budgetUtil.expense.actual, budgetUtil.expense.budget, false, yearTimeOptions()),
       hint: budgetUtil.expense.budget > 0 ? `${formatCents(-budgetUtil.expense.actual)} / ${formatCents(-budgetUtil.expense.budget)}` : "kein Budget",
       href: "/breakdown",
     },

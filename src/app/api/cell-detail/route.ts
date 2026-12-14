@@ -1,8 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/db";
-import { INCLUDED_ACCOUNT, getTransferCategoryIds } from "@/lib/queries";
-import { getForecastBudgetItems } from "@/lib/budgets";
+import { INCLUDED_ACCOUNT, getPlanEvents, getTransferCategoryIds } from "@/lib/queries";
 import { occurrencesBetween } from "@/lib/recurrence";
 import { budgetAnnualCents, type BudgetPeriod } from "@/lib/budget";
 import { GROUP_PREFIX } from "@/lib/category-tree";
@@ -83,13 +82,14 @@ export async function GET(req: NextRequest) {
   const open: { date: string; label: string; amount: number }[] = [];
 
   if (all) {
-    // Wochenvorschau: alle geplanten Bewegungen (Planposten + Budget-Prognose + offene Posten).
-    const [items, budgetItems, ois] = await Promise.all([
+    // Wochenvorschau: alle geplanten Bewegungen (Planposten + Restbudgets + offene Posten).
+    const [items, planEvents, cats, ois] = await Promise.all([
       prisma.plannedItem.findMany({
         where: { active: true },
         select: { name: true, amount: true, recurrence: true, interval: true, startDate: true, endDate: true, categoryId: true },
       }),
-      getForecastBudgetItems(),
+      getPlanEvents(iso(endIncl)),
+      prisma.category.findMany({ select: { id: true, name: true } }),
       prisma.openItem.findMany({
         where: { paid: false, dueDate: { gte: start, lt: nextDay } },
         select: { kind: true, amount: true, paidAmount: true, dueDate: true, counterparty: true, reference: true, categoryId: true },
@@ -100,9 +100,20 @@ export async function GET(req: NextRequest) {
       if (!sign(p.amount)) continue;
       for (const d of occurrencesBetween(p, start, endIncl)) planned.push({ date: iso(d), name: p.name, amount: p.amount });
     }
-    for (const b of budgetItems) {
-      if (!notTransfer(b.categoryId) || !sign(b.amount)) continue;
-      for (const d of occurrencesBetween(b, start, endIncl)) planned.push({ date: iso(d), name: `${b.name} · Budget-Prognose`, amount: b.amount });
+    // Restbudgets je Kategorie im Zeitraum zusammengefasst (sonst eine Zeile je Tag).
+    const catName = new Map(cats.map((c) => [c.id, c.name]));
+    const restByCat = new Map<string, { date: string; amount: number }>();
+    for (const e of planEvents.budgetRest) {
+      if (e.date.getTime() < start.getTime() || e.date.getTime() > endIncl.getTime()) continue;
+      if (!notTransfer(e.categoryId ?? null) || !sign(e.amount)) continue;
+      const k = `${e.categoryId ?? "none"}|${e.amount >= 0}`;
+      const prev = restByCat.get(k);
+      if (prev) prev.amount += e.amount;
+      else restByCat.set(k, { date: iso(e.date), amount: e.amount });
+    }
+    for (const [k, v] of restByCat) {
+      const cid = k.split("|")[0];
+      planned.push({ date: v.date, name: `Restbudget ${catName.get(cid) ?? "ohne Kategorie"}`, amount: v.amount });
     }
     for (const o of ois) {
       if (!notTransfer(o.categoryId)) continue;

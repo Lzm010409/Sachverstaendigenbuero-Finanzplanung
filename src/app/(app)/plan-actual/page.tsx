@@ -3,7 +3,7 @@ import { getPlanVsActual } from "@/lib/queries";
 import { formatCents } from "@/lib/money";
 import { CellHover } from "@/components/cell-hover";
 import { GroupTableSection, Chevron } from "@/components/category-group";
-import { budgetCellColor } from "@/lib/budget-color";
+import { budgetCellColor, rangeTimeOptions } from "@/lib/budget-color";
 import { groupRowsByCategoryGroup, sumBy } from "@/lib/category-tree";
 import type { PlanActualRow } from "@/lib/queries";
 
@@ -29,7 +29,8 @@ function PlanActualDataRow({
   const title = `${r.categoryName} · ${monthLabel}`;
   // Farbskala: Ist gegen Plan – bei Ausgaben ist weniger besser, bei
   // Einnahmen mehr. Ohne Plan bleibt die Zelle neutral.
-  const bg = budgetCellColor(Math.abs(r.actual), Math.abs(r.planned), r.kind === "INCOME");
+  // Laufender Monat: Ist gegen das anteilige Soll (Tag x von y).
+  const bg = budgetCellColor(Math.abs(r.actual), Math.abs(r.planned), r.kind === "INCOME", rangeTimeOptions(fromISO, toISO));
   return (
     <tr className="border-b border-slate-50">
       <td className={`td font-medium ${indent ? "pl-6" : ""}`}>{r.categoryName}</td>
@@ -148,6 +149,7 @@ export default async function PlanActualPage({
                   Math.abs(gActual),
                   Math.abs(gPlanned),
                   g.group.kind === "INCOME",
+                  rangeTimeOptions(fromISO, toISO),
                 );
                 return (
                   <GroupTableSection

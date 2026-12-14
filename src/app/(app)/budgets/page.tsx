@@ -66,7 +66,6 @@ function BudgetCard({ b, categories }: { b: Row; categories: CatOption[] }) {
                     ) : (
                       <span className="badge bg-slate-50 text-slate-400">ohne Kategorie</span>
                     )}
-                    {b.includeInForecast && <span className="badge bg-primary-subtle text-brand-fg">in Prognose</span>}
                     {!b.active && <span className="badge bg-amber-100 text-amber-700">inaktiv</span>}
                   </div>
                   <div className="mt-0.5 text-xs text-slate-400">

@@ -116,6 +116,7 @@ model Category {
   openItems    OpenItem[]
   budgets      Budget[]
   scenarioAdjustments ScenarioCategoryAdjustment[]
+  scenarioPlannedItems ScenarioPlannedItem[]
   // Neutral / durchlaufend: Konto-zu-Konto-Transfers (Geldtransfer). Solche
   // Umsätze zählen NICHT als Einnahme/Ausgabe (über alle Konten netto null),
   // bleiben aber im Kontostand. Steuern sind KEIN Transfer (echter Abfluss).
@@ -209,6 +210,7 @@ model PlannedItem {
   active      Boolean     @default(true)
   note        String?
   createdAt   DateTime    @default(now())
+  scenarioReplacements ScenarioPlannedItem[]
 
   @@index([active])
 }
@@ -334,7 +336,33 @@ model Scenario {
   inflowShiftDays    Int                          @default(0) // Zuflüsse um n Tage nach hinten schieben
   isDefault          Boolean                      @default(false)
   categoryAdjustments ScenarioCategoryAdjustment[]
+  plannedItems       ScenarioPlannedItem[]
   createdAt          DateTime                     @default(now())
+}
+
+// Planposten, die nur in einem Szenario gelten (ADR-0008):
+// - replacesId leer  → zusätzliche Zahlung (z. B. neue Fahrzeugfinanzierung),
+// - replacesId gesetzt → ersetzt den Basis-Planposten im eigenen Zeitraum
+//   [startDate, endDate] (z. B. höheres Gehalt ab 01.01.2027); außerhalb davon
+//   gilt der Basis-Planposten unverändert.
+model ScenarioPlannedItem {
+  id          String       @id @default(cuid())
+  scenarioId  String
+  scenario    Scenario     @relation(fields: [scenarioId], references: [id], onDelete: Cascade)
+  name        String
+  amount      Int // Cent, vorzeichenbehaftet
+  recurrence  Recurrence   @default(MONTHLY)
+  interval    Int          @default(1)
+  startDate   DateTime
+  endDate     DateTime?
+  categoryId  String?
+  category    Category?    @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  replacesId  String?
+  replaces    PlannedItem? @relation(fields: [replacesId], references: [id], onDelete: Cascade)
+  active      Boolean      @default(true)
+  createdAt   DateTime     @default(now())
+
+  @@index([scenarioId])
 }
 
 // Kategoriespezifischer Faktor innerhalb eines Szenarios (überschreibt den

@@ -9,6 +9,10 @@ import {
 } from "@/app/actions/scenarios";
 import { ScenarioForm } from "./scenario-form";
 import { NewItemPanel } from "@/components/new-item-panel";
+import { formatCents } from "@/lib/money";
+
+const RHYTHMUS: Record<string, string> = { ONCE: "einmalig", WEEKLY: "wöchentlich", MONTHLY: "monatlich", QUARTERLY: "quartalsweise", YEARLY: "jährlich" };
+const datum = (d: Date | null) => (d ? d.toLocaleDateString("de-DE", { timeZone: "UTC" }) : "offen");
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +28,11 @@ export default async function ScenariosPage() {
       orderBy: { createdAt: "asc" },
       include: {
         categoryAdjustments: { include: { category: true } },
+        plannedItems: {
+          where: { active: true },
+          include: { replaces: { select: { name: true, amount: true } } },
+          orderBy: { startDate: "asc" },
+        },
       },
     }),
     prisma.category.findMany({ where: { deletedAt: null }, orderBy: [{ kind: "asc" }, { name: "asc" }] }),
@@ -35,7 +44,8 @@ export default async function ScenariosPage() {
       <h1 className="text-2xl font-bold text-slate-900">Szenarien</h1>
       <p className="-mt-4 text-sm text-slate-500">
         Globale Faktoren auf Ein-/Auszahlungen und Zahlungsverzug – zusätzlich pro Kategorie fein
-        justierbar. „Auf Übersicht anwenden" merkt sich das Szenario dauerhaft und zeigt es im
+        justierbar. Dazu Szenario-Planposten: zusätzliche Zahlungen (z. B. neue Finanzierung) oder
+        geänderte Beträge bestehender Planposten ab einem Datum (Pflege per Finance-Connector). „Auf Übersicht anwenden" merkt sich das Szenario dauerhaft und zeigt es im
         Liquiditätsgraphen der Übersicht als Vergleichslinie neben der Basis-Kurve – jederzeit
         wieder abschaltbar.
       </p>
@@ -59,7 +69,7 @@ export default async function ScenariosPage() {
                 </h3>
                 <p className="text-xs text-slate-500">
                   Zuflüsse {pct(s.inflowFactor)} · Abflüsse {pct(s.outflowFactor)} · Verzug{" "}
-                  {s.inflowShiftDays} Tage
+                  {s.inflowShiftDays} Tage{s.plannedItems.length > 0 ? ` · ${s.plannedItems.length} Szenario-Planposten` : ""}
                 </p>
               </div>
               <div className="flex items-center gap-3">
@@ -75,6 +85,34 @@ export default async function ScenariosPage() {
                 </form>
               </div>
             </div>
+
+            {s.plannedItems.length > 0 && (
+              <div>
+                <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Szenario-Planposten</div>
+                <ul className="divide-y divide-slate-100 text-sm">
+                  {s.plannedItems.map((i) => (
+                    <li key={i.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                      <span className="text-slate-700">
+                        {i.replaces ? (
+                          <>
+                            <span className="badge mr-2 bg-amber-100 text-amber-700">ersetzt</span>
+                            {i.replaces.name}: {formatCents(i.replaces.amount)} → <strong>{formatCents(i.amount)}</strong>
+                          </>
+                        ) : (
+                          <>
+                            <span className="badge mr-2 bg-brand/10 text-brand-fg">zusätzlich</span>
+                            {i.name}: <strong>{formatCents(i.amount)}</strong> {RHYTHMUS[i.recurrence] ?? i.recurrence}
+                          </>
+                        )}
+                      </span>
+                      <span className="text-xs text-slate-500">
+                        ab {datum(i.startDate)} · bis {i.endDate ? datum(i.endDate) : i.replaces ? "Ende Basis-Posten" : "offen"}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             <div>
               <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">

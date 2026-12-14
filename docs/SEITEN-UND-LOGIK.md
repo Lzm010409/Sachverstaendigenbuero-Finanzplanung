@@ -79,8 +79,9 @@ Reine Funktion, testbar, ohne DB-Zugriff. Sie erzeugt eine **tägliche** Saldo-K
      Standard 14); **Forderung > 90 Tage überfällig → nicht eingeplant** (nur als
      Risiko angezeigt); überfällige Verbindlichkeit → heute (vorsichtig),
    - **Restbudgets** (siehe oben).
-3. **Szenario** (optional): globale Faktoren auf Zu-/Abflüsse, kategoriespezifische
-   Faktoren und eine Verzögerung der Zuflüsse um *n* Tage.
+3. **Szenario** (optional): Szenario-Planposten (zusätzlich oder einen Basis-Planposten
+   ab Datum ersetzend, ADR-0008), dann globale Faktoren auf Zu-/Abflüsse,
+   kategoriespezifische Faktoren und eine Verzögerung der Zuflüsse um *n* Tage.
 4. Ergebnis: `points[]` (Tagessalden), `lowest` (Tiefpunkt), `endBalance`, Summen.
 
 Transfers werden überall ausgeklammert.
@@ -508,7 +509,8 @@ Finanzanalysen und Planungsänderungen aus jeder Session möglich sind.
   - **Schreiben:** `create/update/delete/restore_budget`, `create/update_planned_item`,
     `create/update/delete/restore_category`, `create/update_rule`,
     `set_transaction_category`, `create/update_open_item`, `create/update_scenario`,
-    `set_scenario_category_factor`, `update_planning_settings`.
+    `set_scenario_category_factor`, `create/update_scenario_planned_item`, `update_planning_settings`;
+    Auswertung mehrerer Szenarien über einen Zeitraum: `get_scenario_comparison`.
   - **Leitplanken:** Löschen nur weich (Papierkorb bzw. `active=false`), kein
     endgültiges Löschen; Integrations-Zugangsdaten weder lesbar noch schreibbar;
     Überkategorien nicht bebuchbar; Beträge in EUR; jede Schreibaktion wird geloggt

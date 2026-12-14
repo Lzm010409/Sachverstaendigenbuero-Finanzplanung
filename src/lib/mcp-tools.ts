@@ -274,22 +274,32 @@ const READ_DATA: McpTool[] = [
   }),
   tool({
     name: "list_scenarios",
-    description: "Szenarien mit globalen Faktoren (Zu-/Abflüsse), Zahlungsverzug in Tagen und kategoriespezifischen Faktoren.",
+    description: "Szenarien mit globalen Faktoren (Zu-/Abflüsse), Zahlungsverzug in Tagen, kategoriespezifischen Faktoren und Szenario-Planposten (zusätzlich oder ersetzend).",
     run: async () => {
-      const rows = await prisma.scenario.findMany({ include: { categoryAdjustments: { include: { category: { select: { name: true } } } } }, orderBy: { name: "asc" } });
+      const rows = await prisma.scenario.findMany({
+        include: {
+          categoryAdjustments: { include: { category: { select: { name: true } } } },
+          plannedItems: { include: { replaces: { select: { name: true } } }, orderBy: { startDate: "asc" } },
+        },
+        orderBy: { name: "asc" },
+      });
       return rows.map((s) => ({
         id: s.id, name: s.name, zuflussFaktor: s.inflowFactor, abflussFaktor: s.outflowFactor, zahlungsverzugTage: s.inflowShiftDays,
         kategorieFaktoren: s.categoryAdjustments.map((a) => ({ kategorieId: a.categoryId, kategorie: a.category.name, faktor: a.factor })),
+        planposten: s.plannedItems.map((i) => ({
+          id: i.id, name: i.name, betrag: e(i.amount), rhythmus: i.recurrence, intervall: i.interval, ab: d(i.startDate), bis: d(i.endDate),
+          kategorieId: i.categoryId, ersetztPlanpostenId: i.replacesId, ersetzt: i.replaces?.name ?? null, aktiv: i.active,
+        })),
       }));
     },
   }),
   tool({
     name: "get_cashflow_matrix",
     description: "Monatsmatrix wie auf der Übersicht: je Monat Liquidität Start/Ende, Ein-/Auszahlungen (realisiert/geplant) und Werte je Kategorie. Vergangene Monate = Ist, laufender = Ist + Plan-Rest, künftige = Plan. EUR.",
-    inputSchema: schema({ monthsBack: S.int("Monate zurück (0–24)", 0, 24), monthsForward: S.int("Monate voraus (0–24)", 0, 24) }),
-    args: z.object({ monthsBack: z.number().int().min(0).max(24).optional(), monthsForward: z.number().int().min(0).max(24).optional() }).strict(),
+    inputSchema: schema({ monthsBack: S.int("Monate zurück (0–24)", 0, 24), monthsForward: S.int("Monate voraus (0–24)", 0, 24), scenarioId: S.id("optional: Szenario anwenden") }),
+    args: z.object({ monthsBack: z.number().int().min(0).max(24).optional(), monthsForward: z.number().int().min(0).max(24).optional(), scenarioId: id.optional() }).strict(),
     run: async (a) => {
-      const m = await getCashflowMatrix(a.monthsBack ?? 6, a.monthsForward ?? 6);
+      const m = await getCashflowMatrix(a.monthsBack ?? 6, a.monthsForward ?? 6, 0, a.scenarioId);
       const row = (r: (typeof m.incomeRows)[number]) => ({ kategorieId: r.categoryId, kategorie: r.name, werte: r.values.map(e), jahresbudget: e(r.annualBudget), istJahr: e(r.yearActual) });
       return {
         monate: m.months.map((x) => ({
@@ -337,6 +347,55 @@ const READ_DATA: McpTool[] = [
         monat: s.monthLabel, tag: s.daysElapsed, tageImMonat: s.daysInMonth,
         zeilen: s.rows.map((r) => ({ kategorieId: r.categoryId, kategorie: r.name, art: r.kind, budget: e(r.monthlyBudget), ist: e(r.actual), hochrechnung: e(r.projected), status: r.status })),
       };
+    },
+  }),
+  tool({
+    name: "get_scenario_comparison",
+    description: "Vergleicht Basis und Szenarien für einen künftigen Zeitraum: Ein-/Auszahlungen und Ergebnis im Zeitraum, Liquidität zu Beginn/Ende, Tiefpunkt (Datum, Stand) und Tage unter der Mindestliquidität. Ohne scenarioIds alle Szenarien. EUR.",
+    inputSchema: {
+      type: "object", additionalProperties: false, required: ["from", "to"],
+      properties: {
+        from: S.date("Beginn (frühestens morgen)"), to: S.date("Ende (inklusive, max. 3 Jahre voraus)"),
+        scenarioIds: { type: "array", items: { type: "string" }, description: "optional: nur diese Szenarien" },
+      },
+    },
+    args: z.object({ from: isoDate, to: isoDate, scenarioIds: z.array(id).max(20).optional() }).strict(),
+    run: async (a) => {
+      const { getForecast } = await import("./queries");
+      const today = startOfDayUTC(new Date());
+      const from = toDate(a.from);
+      const to = toDate(a.to);
+      if (from.getTime() <= today.getTime()) throw new ToolError("from muss in der Zukunft liegen.");
+      if (to.getTime() < from.getTime()) throw new ToolError("to liegt vor from.");
+      const horizon = Math.round((to.getTime() - today.getTime()) / 86_400_000);
+      if (horizon > 1100) throw new ToolError("Höchstens rund 3 Jahre voraus.");
+      const scenarios = await prisma.scenario.findMany({
+        where: a.scenarioIds ? { id: { in: a.scenarioIds } } : {},
+        select: { id: true, name: true },
+        orderBy: { name: "asc" },
+      });
+      const settings = await getPlanningSettings();
+      const fromISO = a.from;
+      const evaluate = async (scenarioId: string | undefined, name: string) => {
+        const fc = await getForecast(horizon, scenarioId);
+        const inRange = fc.points.filter((p) => p.date >= fromISO && p.date <= a.to);
+        const before = fc.points.filter((p) => p.date < fromISO);
+        const start = before.length ? before[before.length - 1].balance : fc.points[0].balance;
+        const zufluss = inRange.reduce((s, p) => s + p.inflow, 0);
+        const abfluss = inRange.reduce((s, p) => s + p.outflow, 0);
+        const low = fc.points.reduce((m, p) => (p.balance < m.balance ? p : m), fc.points[0]);
+        const unter = settings.minLiquidityCents > 0 ? fc.points.filter((p) => p.balance < settings.minLiquidityCents).length : 0;
+        return {
+          szenarioId: scenarioId ?? null, name,
+          einzahlungen: e(zufluss), auszahlungen: e(abfluss), ergebnis: e(zufluss - abfluss),
+          liquiditaetBeginn: e(start), liquiditaetEnde: e(inRange.length ? inRange[inRange.length - 1].balance : start),
+          tiefpunkt: { datum: low.date, liquiditaet: e(low.balance) },
+          tageUnterMindestliquiditaet: unter,
+        };
+      };
+      const results = [await evaluate(undefined, "Basis")];
+      for (const sc of scenarios) results.push(await evaluate(sc.id, sc.name));
+      return { zeitraum: { von: a.from, bis: a.to }, mindestliquiditaet: e(settings.minLiquidityCents), ergebnisse: results };
     },
   }),
   tool({
@@ -677,6 +736,73 @@ const WRITE: McpTool[] = [
         update: { factor: a.factor },
       });
       return { gesetzt: true };
+    },
+  }),
+
+  tool({
+    name: "create_scenario_planned_item", write: true,
+    description: "Planposten nur für ein Szenario anlegen. Ohne replacesPlannedItemId = zusätzliche Zahlung (z. B. neue Finanzierung). Mit replacesPlannedItemId = ersetzt den Basis-Planposten ab startDate (bis endDate bzw. Ende des Basis-Postens) – die Zahltermine des Basis-Postens bleiben, nur der Betrag ändert sich; Rhythmus/Kategorie werden dann übernommen. Betrag + Zufluss / − Abfluss.",
+    inputSchema: schema({
+      scenarioId: S.id("Szenario-ID"), name: S.str("Bezeichnung (optional bei Ersatz)"), amountEur: S.eur("Betrag, + Zufluss / − Abfluss"),
+      recurrence: S.enum("Rhythmus (nur Zusatzposten)", ["ONCE", "WEEKLY", "MONTHLY", "QUARTERLY", "YEARLY"]), interval: S.int("alle n Perioden", 1, 52),
+      startDate: S.date("ab"), endDate: S.date("bis (optional)"), categoryId: S.id("Kategorie-ID (optional)"),
+      replacesPlannedItemId: S.id("Basis-Planposten, der ersetzt wird (optional)"),
+    }, ["scenarioId", "amountEur", "startDate"]),
+    args: z.object({
+      scenarioId: id, name: z.string().min(1).max(200).optional(), amountEur: eur, recurrence: recurrence.optional(),
+      interval: z.number().int().min(1).max(52).optional(), startDate: isoDate, endDate: isoDate.nullable().optional(),
+      categoryId: id.nullable().optional(), replacesPlannedItemId: id.optional(),
+    }).strict(),
+    run: async (a) => {
+      const sc = await prisma.scenario.findUnique({ where: { id: a.scenarioId }, select: { id: true } });
+      if (!sc) throw new ToolError("Szenario nicht gefunden.");
+      if (a.categoryId) await assertBookableCategory(a.categoryId);
+      let name = a.name;
+      let rec = a.recurrence;
+      let interval = a.interval;
+      let categoryId = a.categoryId ?? null;
+      if (a.replacesPlannedItemId) {
+        const base = await prisma.plannedItem.findUnique({ where: { id: a.replacesPlannedItemId } });
+        if (!base) throw new ToolError("Basis-Planposten nicht gefunden.");
+        name = name ?? `${base.name} (Szenario)`;
+        rec = base.recurrence;
+        interval = base.interval;
+        categoryId = categoryId ?? base.categoryId;
+      } else if (!name || !rec) {
+        throw new ToolError("Für einen Zusatzposten sind name und recurrence Pflicht.");
+      }
+      const item = await prisma.scenarioPlannedItem.create({
+        data: {
+          scenarioId: a.scenarioId, name: name!, amount: eurToCents(a.amountEur), recurrence: rec!, interval: interval ?? 1,
+          startDate: toDate(a.startDate), endDate: optDate(a.endDate) ?? null, categoryId,
+          replacesId: a.replacesPlannedItemId ?? null,
+        },
+      });
+      return { id: item.id };
+    },
+  }),
+  tool({
+    name: "update_scenario_planned_item", write: true,
+    description: "Szenario-Planposten ändern (Betrag, Zeitraum, Name, Kategorie). Zum „Löschen\" active=false setzen.",
+    inputSchema: schema({
+      id: S.id("Szenario-Planposten-ID"), name: S.str("Bezeichnung"), amountEur: S.eur("Betrag, + Zufluss / − Abfluss"),
+      startDate: S.date("ab"), endDate: S.date("bis"), categoryId: S.id("Kategorie-ID"), active: S.bool("aktiv"),
+    }, ["id"]),
+    args: z.object({
+      id, name: z.string().min(1).max(200).optional(), amountEur: eur.optional(), startDate: isoDate.optional(),
+      endDate: isoDate.nullable().optional(), categoryId: id.nullable().optional(), active: z.boolean().optional(),
+    }).strict(),
+    run: async (a) => {
+      if (a.categoryId) await assertBookableCategory(a.categoryId);
+      await prisma.scenarioPlannedItem.update({
+        where: { id: a.id },
+        data: {
+          name: a.name, amount: a.amountEur === undefined ? undefined : eurToCents(a.amountEur),
+          startDate: a.startDate === undefined ? undefined : toDate(a.startDate), endDate: optDate(a.endDate),
+          categoryId: a.categoryId, active: a.active,
+        },
+      });
+      return { id: a.id };
     },
   }),
 

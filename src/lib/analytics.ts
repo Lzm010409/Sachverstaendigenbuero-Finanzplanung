@@ -328,7 +328,7 @@ export async function getCashflowMatrix(
       where: { bookingDate: { gte: rangeStart, lt: rangeEnd }, account: INCLUDED_ACCOUNT },
       select: { categoryId: true, amount: true, bookingDate: true },
     }),
-    getPlanEvents(isoDate(lastDay.getTime() > today.getTime() ? lastDay : today)),
+    getPlanEvents(isoDate(lastDay.getTime() > today.getTime() ? lastDay : today), scenarioId),
     getTotalBalanceCents(),
     prisma.transaction.groupBy({
       by: ["categoryId"],
@@ -359,8 +359,10 @@ export async function getCashflowMatrix(
         futureEvents.push({ date, amount: p.amount, categoryId: p.categoryId });
       }
     }
-    for (const e of [...planEvents.openItems, ...planEvents.budgetRest]) {
+    for (const e of [...planEvents.openItems, ...planEvents.budgetRest, ...planEvents.scenarioOneOffs]) {
       if (e.date.getTime() >= rangeEnd.getTime()) continue;
+      // Szenario-Termine wie Planposten erst ab morgen (heutige stecken ggf. im Ist).
+      if (planEvents.scenarioOneOffs.includes(e) && e.date.getTime() < tomorrow.getTime()) continue;
       futureEvents.push({ date: e.date, amount: e.amount, categoryId: e.categoryId ?? null });
     }
   }

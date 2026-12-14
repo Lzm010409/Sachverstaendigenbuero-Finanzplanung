@@ -44,7 +44,7 @@ describe("MCP-Werkzeuge – Registry", () => {
       "create_budget", "update_budget", "delete_budget", "restore_budget", "create_planned_item", "update_planned_item",
       "create_category", "update_category", "delete_category", "create_rule", "update_rule", "set_transaction_category",
       "create_open_item", "update_open_item", "create_scenario", "update_scenario", "update_planning_settings",
-      "set_plan_from_month",
+      "set_plan_from_month", "create_scenario_planned_item", "update_scenario_planned_item", "get_scenario_comparison",
     ]) expect(names.has(n), n).toBe(true);
   });
 });

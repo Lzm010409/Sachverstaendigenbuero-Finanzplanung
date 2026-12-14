@@ -16,3 +16,4 @@ Format: MADR-nah, Markdown, fortlaufende Nummerierung `NNNN-titel.md`.
 | [0005](0005-budget-farbskala.md) | Einheitliche Budget-Farbskala für Ist-gegen-Plan | Teilweise ersetzt durch 0006 |
 | [0006](0006-rechenlogik-und-bedienung-vereinfacht.md) | Rechenlogik vereinheitlicht, Bedienung vereinfacht | Angenommen |
 | [0007](0007-mcp-lesen-und-schreiben.md) | MCP-Server mit Lese- und Schreibzugriff | Angenommen |
+| [0008](0008-szenario-planposten.md) | Szenario-Planposten (zusätzlich und ersetzend) | Angenommen |

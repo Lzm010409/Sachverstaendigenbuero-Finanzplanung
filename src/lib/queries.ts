@@ -9,7 +9,7 @@ import {
 } from "./forecast";
 import { addDays, addMonths, startOfDayUTC, todayUTC } from "./dates";
 import { occurrencesBetween } from "./recurrence";
-import { averageDelayDays, budgetRestEvents, scheduleOpenItems } from "./plan-events";
+import { applyScenarioItems, averageDelayDays, budgetRestEvents, scheduleOpenItems } from "./plan-events";
 import type { BudgetPeriod as BudgetPeriodT } from "./budget";
 import { budgetAnnualCents, type BudgetPeriod } from "./budget";
 
@@ -98,6 +98,8 @@ export interface PlanEvents {
   openItems: ForecastOneOff[];
   /** Restbudgets je Tag (Budget − Ist − Planposten − offene Posten). */
   budgetRest: ForecastOneOff[];
+  /** Termine aus Szenario-Planposten und von ihnen ersetzten Basis-Posten (ab heute). */
+  scenarioOneOffs: ForecastOneOff[];
   /** Verwendeter Ø Zahlungsverzug für überfällige Forderungen (Tage). */
   delayDays: number;
 }
@@ -106,11 +108,11 @@ export interface PlanEvents {
  * Alle künftigen Planbewegungen bis horizonEnd (inklusive) – die EINE Quelle
  * für Prognose, 13-Wochen-Vorschau, Monatsmatrix und Zellen-Details (ADR-0006).
  */
-export const getPlanEvents = cache(async (horizonEndISO: string): Promise<PlanEvents> => {
+export const getPlanEvents = cache(async (horizonEndISO: string, scenarioId?: string): Promise<PlanEvents> => {
   const today = todayUTC();
   const horizonEnd = startOfDayUTC(new Date(`${horizonEndISO}T00:00:00.000Z`));
   const monthStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
-  const [plannedRaw, openRaw, budgets, actualAgg, uncatIn, categories, transferIds, delayDays] = await Promise.all([
+  const [plannedRaw, openRaw, budgets, actualAgg, uncatIn, categories, transferIds, delayDays, scenarioItems] = await Promise.all([
     prisma.plannedItem.findMany({ where: { active: true } }),
     prisma.openItem.findMany({ where: { paid: false } }),
     prisma.budget.findMany({
@@ -129,12 +131,23 @@ export const getPlanEvents = cache(async (horizonEndISO: string): Promise<PlanEv
     prisma.category.findMany({ select: { id: true, parentId: true } }),
     getTransferCategoryIds(),
     getReceivableDelayDays(),
+    scenarioId
+      ? prisma.scenarioPlannedItem.findMany({ where: { scenarioId, active: true } })
+      : Promise.resolve([]),
   ]);
   const notTransfer = (c: string | null | undefined) => !(c && transferIds.has(c));
-  const planned = plannedRaw.filter((p) => notTransfer(p.categoryId)).map((p) => ({
+  const plannedBase = plannedRaw.filter((p) => notTransfer(p.categoryId)).map((p) => ({
     id: p.id, name: p.name, amount: p.amount, recurrence: p.recurrence, interval: p.interval,
     startDate: p.startDate, endDate: p.endDate, categoryId: p.categoryId,
   }));
+  // Szenario-Planposten (ADR-0008): ersetzte Basis-Posten und Zusatzposten werden
+  // als datumsgenaue Einmal-Zahlungen ab heute geliefert.
+  const { planned, oneOffs: scenarioOneOffs } = applyScenarioItems(
+    plannedBase,
+    scenarioItems.filter((i) => notTransfer(i.categoryId)),
+    today,
+    horizonEnd,
+  );
   const openItems = scheduleOpenItems(
     openRaw.filter((o) => notTransfer(o.categoryId)),
     today,
@@ -155,11 +168,11 @@ export const getPlanEvents = cache(async (horizonEndISO: string): Promise<PlanEv
       actualAgg.filter((a) => a.categoryId && notTransfer(a.categoryId)).map((a) => [a.categoryId!, a._sum.amount ?? 0]),
     ),
     uncategorizedInflowThisMonth: uncatIn._sum.amount ?? 0,
-    plannedEvents: [...plannedOccurrences, ...openItems],
+    plannedEvents: [...plannedOccurrences, ...scenarioOneOffs, ...openItems],
     parentOf: new Map(categories.map((c) => [c.id, c.parentId])),
     transferIds,
   });
-  return { planned, openItems, budgetRest, delayDays };
+  return { planned, openItems, budgetRest, scenarioOneOffs, delayDays };
 });
 
 /** Lädt die Szenario-Konfiguration (inkl. kategoriespezifischer Faktoren) oder undefined. */
@@ -185,7 +198,7 @@ export const getForecast = cache(async (horizonDays = 90, scenarioId?: string): 
   const today = todayUTC();
   const [startBalance, events, scenario] = await Promise.all([
     getTotalBalanceCents(),
-    getPlanEvents(addDays(today, Math.max(1, Math.floor(horizonDays))).toISOString().slice(0, 10)),
+    getPlanEvents(addDays(today, Math.max(1, Math.floor(horizonDays))).toISOString().slice(0, 10), scenarioId),
     getScenarioConfig(scenarioId),
   ]);
   return buildForecast({
@@ -194,7 +207,7 @@ export const getForecast = cache(async (horizonDays = 90, scenarioId?: string): 
     horizonDays,
     scenario,
     plannedItems: events.planned,
-    oneOffs: [...events.openItems, ...events.budgetRest],
+    oneOffs: [...events.openItems, ...events.budgetRest, ...events.scenarioOneOffs],
   });
 });
 

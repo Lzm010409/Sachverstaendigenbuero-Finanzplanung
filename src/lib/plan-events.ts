@@ -16,6 +16,7 @@
 import { budgetAnnualCents, type BudgetPeriod } from "./budget";
 import { addDays, addMonths, startOfDayUTC } from "./dates";
 import type { ForecastOneOff } from "./forecast";
+import { occurrencesBetween, type Recurrence } from "./recurrence";
 
 const DAY = 86_400_000;
 
@@ -187,4 +188,75 @@ export function budgetRestEvents(input: BudgetRestInput): ForecastOneOff[] {
     }
   }
   return out;
+}
+
+
+// ---------------------------------------------------------------------------
+// Szenario-Planposten (ADR-0008)
+
+export interface PlannedDef {
+  id: string;
+  name: string;
+  amount: number; // Cent, vorzeichenbehaftet
+  recurrence: Recurrence;
+  interval: number;
+  startDate: Date;
+  endDate: Date | null;
+  categoryId: string | null;
+}
+
+export interface ScenarioItemDef {
+  amount: number; // Cent, vorzeichenbehaftet
+  recurrence: Recurrence;
+  interval: number;
+  startDate: Date;
+  endDate: Date | null;
+  categoryId: string | null;
+  /** Gesetzt = ersetzt diesen Basis-Planposten im Zeitraum [startDate, endDate]. */
+  replacesId: string | null;
+}
+
+/**
+ * Wendet die Planposten eines Szenarios auf die Basis-Planposten an.
+ * - Zusätzliche Posten (replacesId leer) erzeugen eigene Termine.
+ * - Ersetzende Posten übernehmen die Termine des Basis-Postens und ändern im
+ *   Zeitraum [startDate, endDate ?? Ende des Basis-Postens] nur den Betrag.
+ * Ergebnis: unveränderte Basis-Posten (wiederkehrend) plus alle betroffenen
+ * Termine im Fenster [from, to] als Einmal-Zahlungen.
+ */
+export function applyScenarioItems(
+  planned: PlannedDef[],
+  items: ScenarioItemDef[],
+  from: Date,
+  to: Date,
+): { planned: PlannedDef[]; oneOffs: ForecastOneOff[] } {
+  if (items.length === 0) return { planned, oneOffs: [] };
+  const byId = new Map(planned.map((p) => [p.id, p]));
+  const replacing = new Map<string, ScenarioItemDef[]>();
+  const oneOffs: ForecastOneOff[] = [];
+
+  for (const it of items) {
+    if (it.replacesId) {
+      if (!byId.has(it.replacesId)) continue; // Basis existiert nicht (mehr)
+      replacing.set(it.replacesId, [...(replacing.get(it.replacesId) ?? []), it]);
+    } else {
+      for (const date of occurrencesBetween(it, from, to)) {
+        oneOffs.push({ date, amount: it.amount, categoryId: it.categoryId });
+      }
+    }
+  }
+
+  for (const [id, reps] of replacing) {
+    const p = byId.get(id)!;
+    for (const date of occurrencesBetween(p, from, to)) {
+      const t = date.getTime();
+      const rep = reps.find(
+        (r) => t >= startOfDayUTC(r.startDate).getTime() && (!r.endDate || t <= startOfDayUTC(r.endDate).getTime()),
+      );
+      oneOffs.push({ date, amount: rep ? rep.amount : p.amount, categoryId: rep?.categoryId ?? p.categoryId });
+    }
+  }
+
+  oneOffs.sort((a, b) => a.date.getTime() - b.date.getTime());
+  return { planned: planned.filter((p) => !replacing.has(p.id)), oneOffs };
 }

@@ -79,6 +79,8 @@ export interface BudgetRestInput {
   horizonEnd: Date;
   /** Bereits gebuchtes Ist im laufenden Monat je Kategorie (Betrag, Cent). */
   actualThisMonth: Map<string, number>;
+  /** Gebuchte Zuflüsse OHNE Kategorie im laufenden Monat (Cent, positiv). */
+  uncategorizedInflowThisMonth?: number;
   /** Planposten + offene Posten, die bereits in der Prognose stehen. */
   plannedEvents: ForecastOneOff[];
   /** Unterkategorie → Überkategorie (für Budgets auf Überkategorien). */
@@ -118,11 +120,19 @@ export function budgetRestEvents(input: BudgetRestInput): ForecastOneOff[] {
     const k = `${cat}|${mk}|${inflow ? "in" : "out"}`;
     covered.set(k, (covered.get(k) ?? 0) + amount);
   };
+  // Zuflüsse ohne Kategorie (z. B. sevDesk-Rechnungen) sind trotzdem Einnahmen:
+  // sie decken die Einnahmen-Budgets mit ab (größtes Budget zuerst). Abflüsse
+  // ohne Kategorie decken bewusst nichts (vorsichtige Prognose).
+  const uncatInflow = new Map<string, number>();
   for (const e of input.plannedEvents) {
     const mk = monthKey(e.date);
+    if (!e.categoryId && e.amount > 0) uncatInflow.set(mk, (uncatInflow.get(mk) ?? 0) + e.amount);
     for (const c of ancestry(e.categoryId)) addCover(c, mk, e.amount >= 0, Math.abs(e.amount));
   }
   const curMk = monthKey(today);
+  if (input.uncategorizedInflowThisMonth) {
+    uncatInflow.set(curMk, (uncatInflow.get(curMk) ?? 0) + Math.abs(input.uncategorizedInflowThisMonth));
+  }
   // Ist des laufenden Monats: Richtung ergibt sich aus dem Budget (Betrag).
   const actualRolled = new Map<string, number>();
   for (const [cat, amt] of input.actualThisMonth) {
@@ -151,10 +161,19 @@ export function budgetRestEvents(input: BudgetRestInput): ForecastOneOff[] {
     const daysLeft = Math.round((mEnd.getTime() - firstDay.getTime()) / DAY);
     if (daysLeft <= 0) continue;
 
-    for (const { cat, income, monthly } of perKey.values()) {
+    const rests = [...perKey.values()].map(({ cat, income, monthly }) => {
       let cover = cat ? (covered.get(`${cat}|${mk}|${income ? "in" : "out"}`) ?? 0) : 0;
       if (cat && mk === curMk) cover += actualRolled.get(cat) ?? 0;
-      const rest = Math.max(0, monthly - cover);
+      return { cat, income, rest: Math.max(0, monthly - cover) };
+    });
+    let pool = uncatInflow.get(mk) ?? 0;
+    for (const x of rests.filter((r) => r.income).sort((a, b) => b.rest - a.rest)) {
+      const take = Math.min(pool, x.rest);
+      x.rest -= take;
+      pool -= take;
+    }
+
+    for (const { cat, income, rest } of rests) {
       if (rest === 0) continue;
       const daily = Math.floor(rest / daysLeft);
       const remainder = rest - daily * daysLeft;

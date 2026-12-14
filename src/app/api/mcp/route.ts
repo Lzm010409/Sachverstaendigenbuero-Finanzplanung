@@ -25,9 +25,11 @@ function matchesStaticToken(provided: string): boolean {
   return timingSafeEqual(a, b);
 }
 
-// Prüft OAuth-Bearer-JWT (bevorzugt) oder das statische MCP_TOKEN (Fallback,
-// auch via ?token= für einfache Tests). Gibt true bei gültigem Zugriff.
-async function authorized(req: NextRequest): Promise<boolean> {
+// Prüft OAuth-Bearer-JWT (bevorzugt) oder das statische MCP_TOKEN (Fallback).
+// Ergebnis: "full" = Lesen und Schreiben, "read" = nur Lesen, null = kein Zugriff.
+// Ein Token in der URL (?token=) landet in Proxy- und Server-Logs; seit der
+// MCP-Server schreiben darf, gibt es darüber nur noch Lesezugriff (ADR-0007).
+async function authorized(req: NextRequest): Promise<"full" | "read" | null> {
   const authz = req.headers.get("authorization");
   const bearer = authz?.toLowerCase().startsWith("bearer ") ? authz.slice(7).trim() : "";
   const queryToken = req.nextUrl.searchParams.get("token") ?? "";
@@ -35,10 +37,12 @@ async function authorized(req: NextRequest): Promise<boolean> {
   // 1) OAuth-Zugriffstoken (JWT) validieren.
   if (bearer) {
     const payload = await verifyAccessToken(bearer, resourceUrl(req));
-    if (payload) return true;
+    if (payload) return "full";
+    if (matchesStaticToken(bearer)) return "full";
+    return null;
   }
-  // 2) Fallback: statisches MCP_TOKEN (Header oder ?token=).
-  return matchesStaticToken(bearer || queryToken);
+  // 2) Fallback: statisches MCP_TOKEN als Query-Parameter → nur Lesen.
+  return matchesStaticToken(queryToken) ? "read" : null;
 }
 
 // 401 mit WWW-Authenticate + resource_metadata (RFC 9728), damit claude.ai den
@@ -59,7 +63,8 @@ function rpcError(id: unknown, code: number, message: string, status = 200) {
 }
 
 export async function POST(req: NextRequest) {
-  if (!(await authorized(req))) {
+  const access = await authorized(req);
+  if (!access) {
     return unauthorized(req);
   }
 
@@ -104,12 +109,19 @@ export async function POST(req: NextRequest) {
 
     case "tools/call": {
       const name = params?.name as string;
+      const isWrite = MCP_TOOLS.find((t) => t.name === name)?.write ?? false;
+      if (isWrite && access !== "full") {
+        return rpcResult(id, {
+          content: [{ type: "text", text: "Fehler: Schreibzugriff nur mit Authorization-Header (OAuth oder Bearer-Token), nicht per ?token=." }],
+          isError: true,
+        });
+      }
       const result = await callMcpTool(name, params?.arguments);
       if (!result.ok) {
         return rpcResult(id, { content: [{ type: "text", text: `Fehler: ${result.error}` }], isError: true });
       }
       // Nach Schreibaktionen alle Seiten neu rendern lassen.
-      if (MCP_TOOLS.find((t) => t.name === name)?.write) revalidatePath("/", "layout");
+      if (isWrite) revalidatePath("/", "layout");
       return rpcResult(id, { content: [{ type: "text", text: JSON.stringify(result.data, null, 2) }] });
     }
 

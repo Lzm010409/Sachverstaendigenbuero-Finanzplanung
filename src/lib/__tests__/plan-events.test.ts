@@ -159,4 +159,31 @@ describe("budgetRestEvents", () => {
     expect(jan).toHaveLength(10);
     expect(sum(jan)).toBe(-100_00);
   });
+
+  it("unkategorisierte Zuflüsse (z. B. sevDesk-Rechnungen ohne Kategorie) decken Einnahmen-Budgets", () => {
+    const ev = budgetRestEvents({
+      ...base,
+      budgets: [
+        { kind: "INCOME", amount: 3000_00, period: "MONTHLY", startDate: null, endDate: null, categoryId: "erl" },
+        { kind: "INCOME", amount: 100_00, period: "MONTHLY", startDate: null, endDate: null, categoryId: "zins" },
+      ],
+      actualThisMonth: new Map(),
+      uncategorizedInflowThisMonth: 500_00,
+      plannedEvents: [{ date: d("2026-12-20"), amount: 1000_00, categoryId: null }],
+    });
+    // Erst das größte Einnahmen-Budget: 3000 − 500 (Ist) − 1000 (Forderung) = 1500
+    expect(sum(ev.filter((e) => e.categoryId === "erl" && e.date.getUTCMonth() === 11))).toBe(1500_00);
+    expect(sum(ev.filter((e) => e.categoryId === "zins" && e.date.getUTCMonth() === 11))).toBe(100_00);
+  });
+
+  it("unkategorisierte Abflüsse decken keine Ausgaben-Budgets (vorsichtig)", () => {
+    const ev = budgetRestEvents({
+      ...base,
+      budgets: [{ kind: "EXPENSE", amount: 100_00, period: "MONTHLY", startDate: null, endDate: null, categoryId: "x" }],
+      actualThisMonth: new Map(),
+      plannedEvents: [{ date: d("2027-01-05"), amount: -100_00, categoryId: null }],
+    });
+    expect(sum(ev.filter((e) => e.date.getUTCMonth() === 0))).toBe(-100_00);
+  });
 });
+

@@ -110,7 +110,7 @@ export const getPlanEvents = cache(async (horizonEndISO: string): Promise<PlanEv
   const today = todayUTC();
   const horizonEnd = startOfDayUTC(new Date(`${horizonEndISO}T00:00:00.000Z`));
   const monthStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
-  const [plannedRaw, openRaw, budgets, actualAgg, categories, transferIds, delayDays] = await Promise.all([
+  const [plannedRaw, openRaw, budgets, actualAgg, uncatIn, categories, transferIds, delayDays] = await Promise.all([
     prisma.plannedItem.findMany({ where: { active: true } }),
     prisma.openItem.findMany({ where: { paid: false } }),
     prisma.budget.findMany({
@@ -120,6 +120,10 @@ export const getPlanEvents = cache(async (horizonEndISO: string): Promise<PlanEv
     prisma.transaction.groupBy({
       by: ["categoryId"],
       where: { bookingDate: { gte: monthStart, lt: addDays(today, 1) }, account: INCLUDED_ACCOUNT, categoryId: { not: null } },
+      _sum: { amount: true },
+    }),
+    prisma.transaction.aggregate({
+      where: { bookingDate: { gte: monthStart, lt: addDays(today, 1) }, account: INCLUDED_ACCOUNT, categoryId: null, amount: { gt: 0 } },
       _sum: { amount: true },
     }),
     prisma.category.findMany({ select: { id: true, parentId: true } }),
@@ -150,6 +154,7 @@ export const getPlanEvents = cache(async (horizonEndISO: string): Promise<PlanEv
     actualThisMonth: new Map(
       actualAgg.filter((a) => a.categoryId && notTransfer(a.categoryId)).map((a) => [a.categoryId!, a._sum.amount ?? 0]),
     ),
+    uncategorizedInflowThisMonth: uncatIn._sum.amount ?? 0,
     plannedEvents: [...plannedOccurrences, ...openItems],
     parentOf: new Map(categories.map((c) => [c.id, c.parentId])),
     transferIds,

@@ -1,22 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { projectMonthEnd, budgetRowStatus, isFixedCostPattern } from "../budget-projection";
+import { projectMonthEnd, budgetRowStatus, bookedShareByDay } from "../budget-projection";
 
 describe("projectMonthEnd", () => {
-  it("Fixkosten, bereits gebucht: Hochrechnung = Ist (keine 221 %)", () => {
-    expect(projectMonthEnd({ actual: 5150_00, monthlyBudget: 5150_00, progress: 14 / 31, fixed: true })).toBe(5150_00);
+  it("üblicherweise bis heute komplett gebucht (Gehalt): Hochrechnung = Ist (keine 155 %)", () => {
+    expect(projectMonthEnd({ actual: 5150_00, monthlyBudget: 5150_00, progress: 14 / 31, bookedShare: 1 })).toBe(5150_00);
   });
-  it("Fixkosten, noch nicht gebucht: Hochrechnung = Budget", () => {
-    expect(projectMonthEnd({ actual: 0, monthlyBudget: 5150_00, progress: 0.3, fixed: true })).toBe(5150_00);
+  it("üblicherweise schon gebucht, diesen Monat aber noch nicht: Hochrechnung = Budget", () => {
+    expect(projectMonthEnd({ actual: 0, monthlyBudget: 5150_00, progress: 14 / 31, bookedShare: 1 })).toBe(5150_00);
   });
-  it("variable Kosten: Ist bisher + Planrate für den Rest des Monats", () => {
+  it("mit Historie: Ist + nicht üblicherweise schon gebuchter Anteil des Budgets", () => {
+    // 60 % fallen üblicherweise bis heute an → Rest 40 % von 1000 €.
+    expect(projectMonthEnd({ actual: 500_00, monthlyBudget: 1000_00, progress: 0.5, bookedShare: 0.6 })).toBe(900_00);
+  });
+  it("ohne Historie: Ist bisher + Planrate für den Rest des Monats", () => {
     // 773 € bei 100 € Budget, Tag 14/31: 773 + 100 × 17/31 = 827,84 €
-    expect(projectMonthEnd({ actual: 773_00, monthlyBudget: 100_00, progress: 14 / 31, fixed: false })).toBe(82784);
+    expect(projectMonthEnd({ actual: 773_00, monthlyBudget: 100_00, progress: 14 / 31, bookedShare: null })).toBe(82784);
   });
-  it("variable Kosten am Monatsanfang ohne Ist: Hochrechnung = Budget", () => {
-    expect(projectMonthEnd({ actual: 0, monthlyBudget: 300_00, progress: 1 / 31, fixed: false })).toBe(29032);
+  it("ohne Historie am Monatsanfang ohne Ist: Hochrechnung ≈ Budget", () => {
+    expect(projectMonthEnd({ actual: 0, monthlyBudget: 300_00, progress: 1 / 31, bookedShare: null })).toBe(29032);
   });
   it("abgelaufener Monat: Hochrechnung = Ist", () => {
-    expect(projectMonthEnd({ actual: 120_00, monthlyBudget: 100_00, progress: 1, fixed: false })).toBe(120_00);
+    expect(projectMonthEnd({ actual: 120_00, monthlyBudget: 100_00, progress: 1, bookedShare: 0.2 })).toBe(120_00);
   });
 });
 
@@ -33,16 +37,24 @@ describe("budgetRowStatus", () => {
   });
 });
 
-describe("isFixedCostPattern", () => {
-  it("höchstens eine Buchung je Monat = Fixkosten", () => {
-    expect(isFixedCostPattern([1, 1, 1])).toBe(true);
-    expect(isFixedCostPattern([1, 0, 1])).toBe(true);
+describe("bookedShareByDay", () => {
+  const tx = (y: number, m: number, d: number, eur: number) => ({ date: new Date(Date.UTC(y, m - 1, d)), amount: eur * 100 });
+
+  it("Gehalt mit mehreren Buchungen am 1. und 10.: bis Tag 14 zu 100 % gebucht", () => {
+    const h = [tx(2026, 9, 1, -3000), tx(2026, 9, 10, -2150), tx(2026, 10, 1, -3000), tx(2026, 10, 10, -2150), tx(2026, 11, 2, -3000), tx(2026, 11, 10, -2150)];
+    expect(bookedShareByDay(h, 14)).toBe(1);
   });
-  it("mehrere Buchungen je Monat = variabel", () => {
-    expect(isFixedCostPattern([4, 2, 6])).toBe(false);
+  it("Hälfte der Monatssumme fällt üblicherweise nach dem Stichtag an", () => {
+    const h = [tx(2026, 10, 5, -100), tx(2026, 10, 25, -100), tx(2026, 11, 5, -100), tx(2026, 11, 25, -100)];
+    expect(bookedShareByDay(h, 14)).toBe(0.5);
   });
-  it("ohne Historie: variabel", () => {
-    expect(isFixedCostPattern([0, 0, 0])).toBe(false);
-    expect(isFixedCostPattern([])).toBe(false);
+  it("ohne Historie: null", () => {
+    expect(bookedShareByDay([], 14)).toBeNull();
+  });
+  it("Gutschriften (Vorzeichen) werden mit verrechnet, Anteil bleibt 0..1", () => {
+    const h = [tx(2026, 11, 3, -100), tx(2026, 11, 20, 30)];
+    const s = bookedShareByDay(h, 14)!;
+    expect(s).toBeGreaterThanOrEqual(0);
+    expect(s).toBeLessThanOrEqual(1);
   });
 });

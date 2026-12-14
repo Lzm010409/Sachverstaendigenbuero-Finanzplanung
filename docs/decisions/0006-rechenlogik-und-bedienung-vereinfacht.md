@@ -28,8 +28,12 @@ Analyse:
    100 % grün, bis 110 % gelb, darüber rot; Einnahmen ab 100 % grün, 90–100 %
    neutral, 75–90 % gelb, darunter rot. Künftige Zeiträume neutral, laufende gegen
    das zeitanteilige Soll (`rangeTimeOptions`).
-2. **Hochrechnung** (`budget-projection.ts`): Fixkosten (≤ 1 Buchung/Monat) = Ist;
-   variabel = Ist + Planrate für den Restmonat. Warnung „über Budget" erst ab 110 %.
+2. **Hochrechnung** (`budget-projection.ts`) nach dem Buchungsmuster der drei
+   Vormonate: Anteil der Monatssumme, der bis zum gleichen Kalendertag üblicherweise
+   gebucht war. ≥ 95 % (z. B. Gehälter) → Hochrechnung = Ist; sonst Ist + Rest-
+   anteil × Budget; ohne Historie Ist + Planrate für den Restmonat. Warnung „über
+   Budget" erst ab 110 %. (Erste Fassung „≤ 1 Buchung/Monat = Fixkosten" verworfen:
+   echte Gehälter werden in mehreren Buchungen gezahlt und blieben bei 155 %.)
 3. **Eine Quelle für alle Planbewegungen** (`plan-events.ts`, `getPlanEvents`):
    - offene Posten: Forderungen 1–90 Tage überfällig → heute + Ø Zahlungsverzug,
      > 90 Tage → nicht eingeplant; überfällige Verbindlichkeiten → heute;

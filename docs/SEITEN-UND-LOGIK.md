@@ -121,10 +121,12 @@ Wird es knapp? Wie läuft der Monat? Was steht noch aus?
   (z. B. Tag 14/31). Ausnahme Monatsmatrix: der laufende Monat enthält Ist + Plan-Rest
   und wird daher gegen das volle Monatssoll bewertet.
 
-**Hochrechnung laufender Monat (`src/lib/budget-projection.ts`):** Fixkosten
-(höchstens eine Buchung je Monat in den drei Vormonaten) → Hochrechnung = Ist
-(bzw. Budget, solange noch nicht gebucht); variable Kosten → Ist + Monatsbudget ×
-Restanteil. Status Ausgaben: > 110 % „über Budget", > 100 % „knapp drüber".
+**Hochrechnung laufender Monat (`src/lib/budget-projection.ts`):** maßgeblich ist,
+welcher Anteil der Monatssumme in den drei Vormonaten bis zum heutigen Kalendertag
+üblicherweise schon gebucht war (`bookedShareByDay`). ≥ 95 % (z. B. Gehälter) →
+Hochrechnung = Ist (bzw. Budget, solange diesen Monat noch nichts gebucht ist);
+sonst Ist + (1 − Anteil) × Monatsbudget; ohne Historie Ist + Monatsbudget ×
+Restanteil des Monats. Status Ausgaben: > 110 % „über Budget", > 100 % „knapp drüber".
 
 **Rechenlogik (Cashflow-Matrix, `getCashflowMatrix`)**
 - Vergangene/laufende Monate: **realisierte** (gebuchte) Umsätze.

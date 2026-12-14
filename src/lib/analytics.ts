@@ -4,7 +4,7 @@ import { addDays, addMonths, isoDate, startOfDayUTC, todayUTC } from "./dates";
 import { getPlanEvents, getScenarioConfig, getTotalBalanceCents, getTransferCategoryIds, INCLUDED_ACCOUNT } from "./queries";
 import { getBudgetAnnualByCategory } from "./budgets";
 import { budgetAnnualCents, isBudgetActiveOn } from "./budget";
-import { budgetRowStatus, isFixedCostPattern, projectMonthEnd } from "./budget-projection";
+import { bookedShareByDay, budgetRowStatus, projectMonthEnd } from "./budget-projection";
 
 export type Granularity = "week" | "month" | "year";
 
@@ -590,8 +590,8 @@ export interface BudgetStatus {
 
 /**
  * Budget-Einhaltung im laufenden Monat: Ist-Wert je budgetierter Kategorie plus
- * Hochrechnung aufs Monatsende (Fixkosten = Ist, variabel = Ist + Planrate für
- * den Restmonat, siehe budget-projection.ts). Für Ausgaben
+ * Hochrechnung aufs Monatsende nach dem üblichen Buchungsmuster der Vormonate
+ * (siehe budget-projection.ts). Für Ausgaben
  * ist Überschreitung ein Risiko, für Einnahmen ist Zielerreichung positiv.
  */
 export async function getBudgetStatus(monthOffset = 0): Promise<BudgetStatus> {
@@ -626,22 +626,21 @@ export async function getBudgetStatus(monthOffset = 0): Promise<BudgetStatus> {
     actualByCat.set(t.categoryId!, (actualByCat.get(t.categoryId!) ?? 0) + t.amount);
   }
 
-  // Fixkosten-Erkennung: Buchungen je Kategorie in den drei vollen Monaten vor
-  // dem betrachteten Monat. Höchstens eine Buchung je Monat = Fixkosten (z. B.
-  // Gehalt) → keine lineare Hochrechnung (ADR-0006).
+  // Buchungsmuster der drei vollen Vormonate je Kategorie: welcher Anteil der
+  // Monatssumme war bis zum heutigen Kalendertag üblicherweise schon gebucht?
+  // (z. B. Gehälter ≈ 100 % → keine Hochrechnung über das Ist hinaus, ADR-0006)
   const histStart = addMonths(monthStart, -3);
   const hist = await prisma.transaction.findMany({
     where: { bookingDate: { gte: histStart, lt: monthStart }, account: INCLUDED_ACCOUNT, categoryId: { not: null } },
-    select: { categoryId: true, bookingDate: true },
+    select: { categoryId: true, bookingDate: true, amount: true },
   });
-  const countsByCat = new Map<string, number[]>();
+  const histByCat = new Map<string, { date: Date; amount: number }[]>();
   for (const t of hist) {
-    const idx = (t.bookingDate.getUTCFullYear() - histStart.getUTCFullYear()) * 12 + t.bookingDate.getUTCMonth() - histStart.getUTCMonth();
-    if (idx < 0 || idx > 2) continue;
-    const arr = countsByCat.get(t.categoryId!) ?? [0, 0, 0];
-    arr[idx] += 1;
-    countsByCat.set(t.categoryId!, arr);
+    const arr = histByCat.get(t.categoryId!) ?? [];
+    arr.push({ date: t.bookingDate, amount: t.amount });
+    histByCat.set(t.categoryId!, arr);
   }
+  const dayOfMonth = Math.max(1, daysElapsed);
 
   // Mehrere Budgets je Kategorie zu einem Monatsbudget zusammenfassen (nur am
   // Stichtag gültige). Kategorie-Metadaten aus dem ersten Budget je Kategorie.
@@ -658,9 +657,9 @@ export async function getBudgetStatus(monthOffset = 0): Promise<BudgetStatus> {
   const rows: BudgetStatusRow[] = [...perCat.entries()].map(([categoryId, c]) => {
     const monthlyBudget = c.monthlyBudget;
     const actual = Math.abs(actualByCat.get(categoryId) ?? 0);
-    const fixed = isFixedCostPattern(countsByCat.get(categoryId) ?? []);
+    const bookedShare = bookedShareByDay(histByCat.get(categoryId) ?? [], dayOfMonth);
     // Künftige Monate haben kein Ist → Hochrechnung = Budget (neutral).
-    const projected = daysElapsed === 0 ? monthlyBudget : projectMonthEnd({ actual, monthlyBudget, progress, fixed });
+    const projected = daysElapsed === 0 ? monthlyBudget : projectMonthEnd({ actual, monthlyBudget, progress, bookedShare });
     const pct = monthlyBudget > 0 ? actual / monthlyBudget : 0;
     const projectedPct = monthlyBudget > 0 ? projected / monthlyBudget : 0;
     const status = budgetRowStatus(c.kind, projectedPct);

@@ -2,12 +2,14 @@ import { prisma } from "@/lib/db";
 import { getSetting } from "@/lib/settings";
 import { CategoryOptions } from "@/components/category-select";
 import {
+  deactivateScenarioPlannedItem,
   deleteScenario,
   deleteScenarioAdjustment,
   setScenarioAdjustment,
   toggleActiveScenario,
 } from "@/app/actions/scenarios";
 import { ScenarioForm } from "./scenario-form";
+import { ScenarioItemForm } from "./scenario-item-form";
 import { NewItemPanel } from "@/components/new-item-panel";
 import { formatCents } from "@/lib/money";
 
@@ -23,7 +25,8 @@ function pct(factor: number): string {
 }
 
 export default async function ScenariosPage() {
-  const [scenarios, categories, activeId] = await Promise.all([
+  const today = new Date();
+  const [scenarios, categories, activeId, basePlanned] = await Promise.all([
     prisma.scenario.findMany({
       orderBy: { createdAt: "asc" },
       include: {
@@ -37,7 +40,14 @@ export default async function ScenariosPage() {
     }),
     prisma.category.findMany({ where: { deletedAt: null }, orderBy: [{ kind: "asc" }, { name: "asc" }] }),
     getSetting("scenario.activeId"),
+    prisma.plannedItem.findMany({
+      where: { active: true, OR: [{ endDate: null }, { endDate: { gte: today } }] },
+      select: { id: true, name: true, amount: true },
+      orderBy: { name: "asc" },
+    }),
   ]);
+  const plannedOptions = basePlanned.map((p) => ({ id: p.id, label: `${p.name} (${formatCents(p.amount)})` }));
+  const categoryOptions = categories.filter((c) => !c.isGroup).map((c) => ({ id: c.id, label: c.name }));
 
   return (
     <div className="space-y-6">
@@ -45,7 +55,7 @@ export default async function ScenariosPage() {
       <p className="-mt-4 text-sm text-slate-500">
         Globale Faktoren auf Ein-/Auszahlungen und Zahlungsverzug – zusätzlich pro Kategorie fein
         justierbar. Dazu Szenario-Planposten: zusätzliche Zahlungen (z. B. neue Finanzierung) oder
-        geänderte Beträge bestehender Planposten ab einem Datum (Pflege per Finance-Connector). „Auf Übersicht anwenden" merkt sich das Szenario dauerhaft und zeigt es im
+        geänderte Beträge bestehender Planposten ab einem Datum. „Auf Übersicht anwenden" merkt sich das Szenario dauerhaft und zeigt es im
         Liquiditätsgraphen der Übersicht als Vergleichslinie neben der Basis-Kurve – jederzeit
         wieder abschaltbar.
       </p>
@@ -86,9 +96,9 @@ export default async function ScenariosPage() {
               </div>
             </div>
 
-            {s.plannedItems.length > 0 && (
-              <div>
-                <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Szenario-Planposten</div>
+            <div>
+              <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Szenario-Planposten</div>
+              {s.plannedItems.length > 0 && (
                 <ul className="divide-y divide-slate-100 text-sm">
                   {s.plannedItems.map((i) => (
                     <li key={i.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
@@ -105,14 +115,21 @@ export default async function ScenariosPage() {
                           </>
                         )}
                       </span>
-                      <span className="text-xs text-slate-500">
+                      <span className="flex items-center gap-3 text-xs text-slate-500">
                         ab {datum(i.startDate)} · bis {i.endDate ? datum(i.endDate) : i.replaces ? "Ende Basis-Posten" : "offen"}
+                        <form action={deactivateScenarioPlannedItem}>
+                          <input type="hidden" name="id" value={i.id} />
+                          <button className="text-slate-400 hover:text-red-600" title="entfernen">×</button>
+                        </form>
                       </span>
                     </li>
                   ))}
                 </ul>
+              )}
+              <div className="mt-2">
+                <ScenarioItemForm scenarioId={s.id} plannedItems={plannedOptions} categories={categoryOptions} />
               </div>
-            )}
+            </div>
 
             <div>
               <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">

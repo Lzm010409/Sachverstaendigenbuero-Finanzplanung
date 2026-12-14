@@ -202,6 +202,12 @@ Der Rhythmus erzeugt Vorkommen via `occurrencesBetween` (`src/lib/recurrence.ts`
 hinten verschieben) sowie **kategoriespezifische Faktoren**, die den globalen Faktor
 überschreiben. Die Engine wendet diese beim Verbuchen jeder Zahlung an.
 
+**Szenario-Planposten** (ADR-0008) werden je Szenario-Karte gepflegt: Art
+„Zusätzliche Zahlung" (Name, Betrag, Rhythmus, ab/bis, Kategorie) oder „Betrag ändern:
+<Planposten>" (neuer Betrag ab/bis; Rhythmus, Zahltermine und Kategorie kommen vom
+Basis-Posten). Das Formular nutzt dieselbe Logik wie das MCP-Werkzeug
+`create_scenario_planned_item`; „×" deaktiviert einen Szenario-Planposten (weich).
+
 ---
 
 ## Szenario-Vergleich (`/scenario-compare`)

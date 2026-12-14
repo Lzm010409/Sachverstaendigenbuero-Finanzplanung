@@ -4,6 +4,9 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { getSetting, setSetting } from "@/lib/settings";
+import { scenarioItemArgsFromForm } from "@/lib/scenario-item-form";
+import { callMcpTool } from "@/lib/mcp-tools";
+import { log } from "@/lib/logger";
 import type { FormState } from "./types";
 
 /** Merkt das aktive Szenario für die Übersicht (persistiert). */
@@ -90,6 +93,31 @@ export async function deleteScenarioAdjustment(formData: FormData) {
   const id = String(formData.get("id") ?? "");
   if (!id) return;
   await prisma.scenarioCategoryAdjustment.delete({ where: { id } });
+  revalidatePath("/scenarios");
+  revalidatePath("/");
+}
+
+/**
+ * Szenario-Planposten anlegen. Nutzt dieselbe Prüf- und Schreiblogik wie das
+ * MCP-Werkzeug `create_scenario_planned_item` (ADR-0008), damit UI und
+ * Connector sich nicht auseinanderentwickeln.
+ */
+export async function createScenarioPlannedItem(formData: FormData): Promise<FormState> {
+  const args = scenarioItemArgsFromForm((k) => formData.get(k));
+  if ("error" in args) return { error: args.error };
+  const res = await callMcpTool("create_scenario_planned_item", args);
+  if (!res.ok) return { error: res.error };
+  log.info("szenario_planposten_angelegt", { scenarioId: args.scenarioId, ersetzt: Boolean(args.replacesPlannedItemId) });
+  revalidatePath("/scenarios");
+  revalidatePath("/");
+  return { ok: true };
+}
+
+/** Szenario-Planposten entfernen (weich: active=false). */
+export async function deactivateScenarioPlannedItem(formData: FormData) {
+  const id = String(formData.get("id") ?? "");
+  if (!id) return;
+  await prisma.scenarioPlannedItem.update({ where: { id }, data: { active: false } });
   revalidatePath("/scenarios");
   revalidatePath("/");
 }

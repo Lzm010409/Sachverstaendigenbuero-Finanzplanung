@@ -40,6 +40,10 @@ Analyse:
    verwandte Seiten (`navigation.ts`, `SectionTabs`). Routen bleiben unverändert.
 5. **Übersicht**: 4 Standard-Kacheln, eine Hinweisliste statt Warnkästen,
    Budget-Status ohne Farbflächen, Planmonate gekennzeichnet.
+6. **Jahresplan** (`/plan`) als zentrale Planungsseite: Kategorien × Monate,
+   Zelle ändern = Monatsbudget **ab diesem Monat** (Budgets werden beendet bzw.
+   neu angelegt). Für Nutzer gibt es damit einen Begriff „Planwert"; intern
+   bleiben Budget und Planposten bestehen (keine Datenmigration).
 
 ## Verworfene Alternativen
 - **Farbverlauf behalten, nur Schwelle verschieben:** bleibt unruhig, weiterhin

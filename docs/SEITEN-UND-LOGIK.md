@@ -12,7 +12,7 @@ Nutzer *und* an Entwickler, die die Berechnungslogik nachvollziehen wollen.
 ## Inhalt
 
 - [Grundkonzepte](#grundkonzepte) — Vorzeichen, Konten, Kategorien, Budgets vs. Planposten, die Prognose-Engine
-- Navigation (seit 12/2026): Übersicht · **Planen** (Budgets & Planposten, Szenarien) · **Ist** (Umsätze, Offene Posten, Import, Konten, Kategorien) · **Auswerten** (Liquiditätsvorschau, Soll/Ist, Steuer, Bericht) · **Weitere** (eingeklappt). Verwandte Seiten erscheinen als Reiter (`src/lib/navigation.ts`).
+- Navigation (seit 12/2026): Übersicht · **Planen** (Jahresplan, Budgets, Planposten, Szenarien) · **Ist** (Umsätze, Offene Posten, Import, Konten, Kategorien) · **Auswerten** (Liquiditätsvorschau, Soll/Ist, Steuer, Bericht) · **Weitere** (eingeklappt). Verwandte Seiten erscheinen als Reiter (`src/lib/navigation.ts`).
 - Liquidität: [Übersicht](#übersicht--), [13-Wochen-Vorschau](#13-wochen-vorschau-forecast), [Fälligkeitskalender](#fälligkeitskalender-calendar), [Planung](#planung-planning), [Szenarien](#szenarien-scenarios), [Szenario-Vergleich](#szenario-vergleich-scenario-compare)
 - Forderungen & Posten: [Offene Posten](#offene-posten-open-items), [Forderungen](#forderungen-receivables)
 - Buchhaltung: [Umsätze](#umsätze-transactions), [Kategorien & Regeln](#kategorien--regeln-categories), [Budgets](#budgets-budgets), [Import](#import-import), [Konten](#konten-accounts)
@@ -272,6 +272,27 @@ optional; Umsätze in `isTransfer`-Kategorien sind neutral. Dedup beim Import vi
   Bedingungs-Baum zutrifft, gewinnt und setzt die Kategorie.
 - Textvergleiche sind case-insensitiv; `CONTAINS` erkennt zusätzlich das `/regex/`-Format.
 - Regeln greifen automatisch beim **Import** (Datei) und beim **sevDesk-Sync** auf neue Umsätze.
+
+---
+
+## Jahresplan (`/plan`)
+
+**Was sie zeigt:** Die zentrale Planungsseite – Kategorien (gruppiert nach
+Überkategorie, Einnahmen oben, Ausgaben unten) × 12 Monate eines Jahres
+(`?y=`, aktuelles Jahr −1 bis +2), dazu „Ø Ist 3 M." und Summen; unten Summe
+Einnahmen, Summe Ausgaben und Ergebnis je Monat.
+
+**Bedienung:** Klick auf einen Betrag → neuer Monatsbetrag → Enter. Der Wert gilt
+**ab diesem Monat** für alle Folgemonate. Vergangene Monate sind grau und fest.
+● markiert Monate mit zusätzlichen Planposten (Tooltip zeigt die Summe).
+
+**Rechenlogik (`src/lib/annual-plan.ts`)**
+- Zellwert = Summe der Monatsbudgets (Jahreswert / 12) aller aktiven Budgets der
+  Kategorie, die den Monat überschneiden – dieselbe Regel wie beim Restbudget.
+- Ändern (`planFromMonthOps`, `applyPlanFromMonth`): laufende Budgets enden am
+  Vortag, später beginnende wandern in den Papierkorb, neues Monatsbudget
+  „<Kategorie> ab MM/JJJJ" (Notiz „aus Jahresplan"); 0 € beendet nur. Alles in
+  einer DB-Transaktion. Per MCP: `set_plan_from_month`.
 
 ---
 

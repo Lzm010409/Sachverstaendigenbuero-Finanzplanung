@@ -28,6 +28,7 @@ export interface TabDef {
 /** Reiter-Gruppen: Seiten, die inhaltlich zusammengehören. */
 export const TAB_SETS: TabDef[][] = [
   [
+    { href: "/plan", label: "Jahresplan" },
     { href: "/budgets", label: "Budgets" },
     { href: "/planning", label: "Planposten (einmalig/wiederkehrend)" },
     { href: "/plan-check", label: "Plan aus Ist übernehmen" },
@@ -56,7 +57,7 @@ export const NAV_GROUPS: NavGroupDef[] = [
   {
     label: "Planen",
     items: [
-      { href: "/budgets", label: "Budgets & Planposten", icon: "🗓️", match: ["/planning", "/plan-check", "/recurring"] },
+      { href: "/plan", label: "Jahresplan & Budgets", icon: "🗓️", match: ["/budgets", "/planning", "/plan-check", "/recurring"] },
       { href: "/scenarios", label: "Szenarien", icon: "🎚️", match: ["/scenario-compare"] },
     ],
   },

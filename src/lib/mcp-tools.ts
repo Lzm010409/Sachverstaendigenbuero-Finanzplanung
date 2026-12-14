@@ -441,6 +441,20 @@ const WRITE: McpTool[] = [
     run: async ({ id: bid }) => { await prisma.budget.update({ where: { id: bid }, data: { deletedAt: null } }); return { id: bid, imPapierkorb: false }; },
   }),
 
+  // --- Jahresplan
+  tool({
+    name: "set_plan_from_month", write: true,
+    description: "Planwert (Monatsbudget) einer Kategorie AB einem Monat setzen – wie eine Zelle im Jahresplan: laufende Budgets enden am Vortag, später beginnende wandern in den Papierkorb, neues Monatsbudget ab dem Monat. amountEur=0 beendet die Planung ab dem Monat.",
+    inputSchema: schema({ categoryId: S.id("Kategorie-ID (bebuchbar)"), month: S.str("Monat JJJJ-MM"), amountEur: S.eur("Monatsbetrag (positiv)") }, ["categoryId", "month", "amountEur"]),
+    args: z.object({ categoryId: id, month: z.string().regex(/^\d{4}-\d{2}$/, "Monat im Format JJJJ-MM"), amountEur: posEur }).strict(),
+    run: async (a) => {
+      const { applyPlanFromMonth } = await import("./annual-plan-write");
+      const res = await applyPlanFromMonth({ categoryId: a.categoryId, month: a.month, amountCents: eurToCents(a.amountEur) });
+      if (res.error) throw new ToolError(res.error);
+      return { aenderungen: res.changes };
+    },
+  }),
+
   // --- Planposten
   tool({
     name: "create_planned_item", write: true,

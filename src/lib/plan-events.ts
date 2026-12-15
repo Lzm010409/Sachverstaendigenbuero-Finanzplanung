@@ -260,3 +260,84 @@ export function applyScenarioItems(
   oneOffs.sort((a, b) => a.date.getTime() - b.date.getTime());
   return { planned: planned.filter((p) => !replacing.has(p.id)), oneOffs };
 }
+
+// ---------------------------------------------------------------------------
+// Szenario-Budgets (ADR-0009)
+
+export interface BudgetDef extends BudgetLike {
+  id: string;
+}
+
+export interface ScenarioBudgetDef {
+  kind: "INCOME" | "EXPENSE";
+  amount: number; // Cent, positiv, je Periode
+  period: BudgetPeriod;
+  startDate: Date;
+  endDate: Date | null;
+  categoryId: string | null;
+  /** Gesetzt = ersetzt dieses Basis-Budget im Zeitraum [startDate, endDate]. */
+  replacesId: string | null;
+}
+
+const monthStartOf = (x: Date) => new Date(Date.UTC(x.getUTCFullYear(), x.getUTCMonth(), 1));
+/** Letzter Tag des Monats von x (00:00 UTC). */
+const monthLastDayOf = (x: Date) => addDays(addMonths(monthStartOf(x), 1), -1);
+
+/**
+ * Wendet die Budgets eines Szenarios auf die Basis-Budgets an. Budgets wirken
+ * monatsweise, deshalb wird der Zeitraum auf ganze Monate gerundet.
+ * - Zusätzliche Budgets (replacesId leer) kommen mit eigenem Zeitraum dazu.
+ * - Ersetzende Budgets gelten im Zeitraum [Monat von startDate, Monat von
+ *   endDate ?? Ende des Basis-Budgets] mit Art, Kategorie und Rhythmus des
+ *   Basis-Budgets; davor und danach gilt das Basis-Budget. Mehrere Ersatz-
+ *   Budgets für dasselbe Basis-Budget werden nach Beginn hintereinander gelegt.
+ */
+export function applyScenarioBudgets(budgets: BudgetDef[], items: ScenarioBudgetDef[]): BudgetLike[] {
+  if (items.length === 0) return budgets;
+  const byId = new Map(budgets.map((b) => [b.id, b]));
+  const replacing = new Map<string, ScenarioBudgetDef[]>();
+  const extra: BudgetLike[] = [];
+  for (const it of items) {
+    if (it.replacesId) {
+      if (!byId.has(it.replacesId)) continue; // Basis existiert nicht (mehr)
+      replacing.set(it.replacesId, [...(replacing.get(it.replacesId) ?? []), it]);
+    } else {
+      extra.push({
+        kind: it.kind, amount: it.amount, period: it.period, categoryId: it.categoryId,
+        startDate: monthStartOf(it.startDate), endDate: it.endDate ? monthLastDayOf(it.endDate) : null,
+      });
+    }
+  }
+
+  const out: BudgetLike[] = [];
+  for (const b of budgets) {
+    const reps = replacing.get(b.id);
+    if (!reps) {
+      out.push(b);
+      continue;
+    }
+    const segment = (amount: number, start: Date | null, end: Date | null): BudgetLike => ({
+      kind: b.kind, amount, period: b.period, categoryId: b.categoryId, startDate: start, endDate: end,
+    });
+    const baseEnd = b.endDate ? startOfDayUTC(b.endDate) : null;
+    // cursor = erster Tag, ab dem noch nichts belegt ist (null = offen nach vorn).
+    let cursor: Date | null = b.startDate ? startOfDayUTC(b.startDate) : null;
+    let done = false;
+    for (const r of [...reps].sort((x, y) => x.startDate.getTime() - y.startDate.getTime())) {
+      if (done) break;
+      let from = monthStartOf(r.startDate);
+      if (cursor && from.getTime() < cursor.getTime()) from = cursor;
+      let to = r.endDate ? monthLastDayOf(r.endDate) : baseEnd;
+      if (to && baseEnd && to.getTime() > baseEnd.getTime()) to = baseEnd;
+      if (to && to.getTime() < from.getTime()) continue;
+      if (!cursor || cursor.getTime() < from.getTime()) out.push(segment(b.amount, cursor, addDays(from, -1)));
+      out.push(segment(r.amount, from, to));
+      if (!to) done = true;
+      else cursor = addDays(to, 1);
+    }
+    if (!done && (!baseEnd || (cursor && cursor.getTime() <= baseEnd.getTime()))) {
+      out.push(segment(b.amount, cursor, b.endDate));
+    }
+  }
+  return [...out, ...extra];
+}

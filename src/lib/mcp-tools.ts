@@ -280,12 +280,13 @@ const READ_DATA: McpTool[] = [
   }),
   tool({
     name: "list_scenarios",
-    description: "Szenarien mit globalen Faktoren (Zu-/Abflüsse), Zahlungsverzug in Tagen, kategoriespezifischen Faktoren und Szenario-Planposten (zusätzlich oder ersetzend).",
+    description: "Szenarien mit globalen Faktoren (Zu-/Abflüsse), Zahlungsverzug in Tagen, kategoriespezifischen Faktoren, Szenario-Planposten und Szenario-Budgets (jeweils zusätzlich oder ersetzend).",
     run: async () => {
       const rows = await prisma.scenario.findMany({
         include: {
           categoryAdjustments: { include: { category: { select: { name: true } } } },
           plannedItems: { include: { replaces: { select: { name: true } } }, orderBy: { startDate: "asc" } },
+          budgets: { include: { replaces: { select: { title: true, amount: true } } }, orderBy: { startDate: "asc" } },
         },
         orderBy: { name: "asc" },
       });
@@ -295,6 +296,11 @@ const READ_DATA: McpTool[] = [
         planposten: s.plannedItems.map((i) => ({
           id: i.id, name: i.name, betrag: e(i.amount), rhythmus: i.recurrence, intervall: i.interval, ab: d(i.startDate), bis: d(i.endDate),
           kategorieId: i.categoryId, ersetztPlanpostenId: i.replacesId, ersetzt: i.replaces?.name ?? null, aktiv: i.active,
+        })),
+        budgets: s.budgets.map((b) => ({
+          id: b.id, name: b.name, art: b.kind, betrag: e(b.amount), rhythmus: b.period, ab: d(b.startDate), bis: d(b.endDate),
+          kategorieId: b.categoryId, ersetztBudgetId: b.replacesId, ersetzt: b.replaces?.title ?? null,
+          basisBetrag: b.replaces ? e(b.replaces.amount) : null, aktiv: b.active,
         })),
       }));
     },
@@ -806,6 +812,70 @@ const WRITE: McpTool[] = [
           name: a.name, amount: a.amountEur === undefined ? undefined : eurToCents(a.amountEur),
           startDate: a.startDate === undefined ? undefined : toDate(a.startDate), endDate: optDate(a.endDate),
           categoryId: a.categoryId, active: a.active,
+        },
+      });
+      return { id: a.id };
+    },
+  }),
+
+  tool({
+    name: "create_scenario_budget", write: true,
+    description: "Budget nur für ein Szenario anlegen (monatsgenau). Mit replacesBudgetId = ersetzt das Basis-Budget ab dem Monat von startDate (bis Monat von endDate bzw. Ende des Basis-Budgets) mit neuem Betrag je Periode – Art, Kategorie und Rhythmus kommen vom Basis-Budget; davor und danach gilt die Basis. Typisch für Kostenwegfall ab einem Datum (z. B. Benzinbudget nach Fahrzeugverkauf senken) statt positiver Planposten. Ohne replacesBudgetId = zusätzliches Budget (dann kind, period und categoryId angeben). Betrag positiv.",
+    inputSchema: schema({
+      scenarioId: S.id("Szenario-ID"), replacesBudgetId: S.id("Basis-Budget, das ersetzt wird (optional)"),
+      amountEur: S.eur("Betrag je Periode, positiv (0 = Budget entfällt)"), startDate: S.date("ab (Monat zählt)"),
+      endDate: S.date("bis (optional, Monat zählt)"), name: S.str("Bezeichnung (optional bei Ersatz)"),
+      kind: S.enum("Art (nur Zusatzbudget)", ["INCOME", "EXPENSE"]), period: S.enum("Rhythmus (nur Zusatzbudget)", ["WEEKLY", "MONTHLY", "QUARTERLY", "YEARLY"]),
+      categoryId: S.id("Kategorie-ID (nur Zusatzbudget)"),
+    }, ["scenarioId", "amountEur", "startDate"]),
+    args: z.object({
+      scenarioId: id, replacesBudgetId: id.optional(), amountEur: posEur, startDate: isoDate, endDate: isoDate.nullable().optional(),
+      name: z.string().min(1).max(200).optional(), kind: z.enum(["INCOME", "EXPENSE"]).optional(), period: period.optional(),
+      categoryId: id.optional(),
+    }).strict(),
+    run: async (a) => {
+      const sc = await prisma.scenario.findUnique({ where: { id: a.scenarioId }, select: { id: true } });
+      if (!sc) throw new ToolError("Szenario nicht gefunden.");
+      let { name, kind, period: per, categoryId } = a;
+      if (a.replacesBudgetId) {
+        const base = await prisma.budget.findFirst({ where: { id: a.replacesBudgetId, deletedAt: null } });
+        if (!base) throw new ToolError("Basis-Budget nicht gefunden.");
+        name = name ?? `${base.title} (Szenario)`;
+        kind = base.kind;
+        per = base.period;
+        categoryId = base.categoryId ?? undefined;
+      } else {
+        if (!name || !kind || !per || !categoryId) throw new ToolError("Für ein Zusatzbudget sind name, kind, period und categoryId Pflicht.");
+        await assertBookableCategory(categoryId);
+      }
+      if (a.endDate && a.endDate < a.startDate) throw new ToolError("endDate liegt vor startDate.");
+      const b = await prisma.scenarioBudget.create({
+        data: {
+          scenarioId: a.scenarioId, name: name!, kind: kind!, amount: eurToCents(a.amountEur), period: per!,
+          startDate: toDate(a.startDate), endDate: optDate(a.endDate) ?? null, categoryId: categoryId ?? null,
+          replacesId: a.replacesBudgetId ?? null,
+        },
+      });
+      return { id: b.id };
+    },
+  }),
+  tool({
+    name: "update_scenario_budget", write: true,
+    description: "Szenario-Budget ändern (Betrag, Zeitraum, Name). Zum „Löschen\" active=false setzen.",
+    inputSchema: schema({
+      id: S.id("Szenario-Budget-ID"), name: S.str("Bezeichnung"), amountEur: S.eur("Betrag je Periode, positiv"),
+      startDate: S.date("ab"), endDate: S.date("bis"), active: S.bool("aktiv"),
+    }, ["id"]),
+    args: z.object({
+      id, name: z.string().min(1).max(200).optional(), amountEur: posEur.optional(), startDate: isoDate.optional(),
+      endDate: isoDate.nullable().optional(), active: z.boolean().optional(),
+    }).strict(),
+    run: async (a) => {
+      await prisma.scenarioBudget.update({
+        where: { id: a.id },
+        data: {
+          name: a.name, amount: a.amountEur === undefined ? undefined : eurToCents(a.amountEur),
+          startDate: a.startDate === undefined ? undefined : toDate(a.startDate), endDate: optDate(a.endDate), active: a.active,
         },
       });
       return { id: a.id };

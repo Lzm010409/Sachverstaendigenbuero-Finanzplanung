@@ -80,7 +80,8 @@ Reine Funktion, testbar, ohne DB-Zugriff. Sie erzeugt eine **tägliche** Saldo-K
      Risiko angezeigt); überfällige Verbindlichkeit → heute (vorsichtig),
    - **Restbudgets** (siehe oben).
 3. **Szenario** (optional): Szenario-Planposten (zusätzlich oder einen Basis-Planposten
-   ab Datum ersetzend, ADR-0008), dann globale Faktoren auf Zu-/Abflüsse,
+   ab Datum ersetzend, ADR-0008), Szenario-Budgets (ein Basis-Budget monatsgenau ab
+   Datum mit anderem Betrag, vor der Restbudget-Berechnung, ADR-0009), dann globale Faktoren auf Zu-/Abflüsse,
    kategoriespezifische Faktoren und eine Verzögerung der Zuflüsse um *n* Tage.
 4. Ergebnis: `points[]` (Tagessalden), `lowest` (Tiefpunkt), `endBalance`, Summen.
 
@@ -218,6 +219,12 @@ hinten verschieben) sowie **kategoriespezifische Faktoren**, die den globalen Fa
 <Planposten>" (neuer Betrag ab/bis; Rhythmus, Zahltermine und Kategorie kommen vom
 Basis-Posten). Das Formular nutzt dieselbe Logik wie das MCP-Werkzeug
 `create_scenario_planned_item`; „×" deaktiviert einen Szenario-Planposten (weich).
+
+**Szenario-Budgets** (ADR-0009): „Budget" wählen, neuer Betrag je Periode (0 =
+entfällt), ab Monat, optional bis. Gilt monatsgenau; davor und danach das
+Basis-Budget. Mehrere Änderungen desselben Budgets werden nacheinander gelegt.
+Formular nutzt `create_scenario_budget`; „×" deaktiviert (weich). Für Kostenwegfall
+ab einem Datum gedacht – Kategorie-Faktoren wirken dagegen ganzjährig.
 
 ---
 

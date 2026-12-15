@@ -9,7 +9,7 @@ import {
 } from "./forecast";
 import { addDays, addMonths, startOfDayUTC, todayUTC } from "./dates";
 import { occurrencesBetween } from "./recurrence";
-import { applyScenarioItems, averageDelayDays, budgetRestEvents, scheduleOpenItems } from "./plan-events";
+import { applyScenarioBudgets, applyScenarioItems, averageDelayDays, budgetRestEvents, scheduleOpenItems } from "./plan-events";
 import type { BudgetPeriod as BudgetPeriodT } from "./budget";
 import { budgetAnnualCents, type BudgetPeriod } from "./budget";
 
@@ -112,12 +112,12 @@ export const getPlanEvents = cache(async (horizonEndISO: string, scenarioId?: st
   const today = todayUTC();
   const horizonEnd = startOfDayUTC(new Date(`${horizonEndISO}T00:00:00.000Z`));
   const monthStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
-  const [plannedRaw, openRaw, budgets, actualAgg, uncatIn, categories, transferIds, delayDays, scenarioItems] = await Promise.all([
+  const [plannedRaw, openRaw, budgets, actualAgg, uncatIn, categories, transferIds, delayDays, scenarioItems, scenarioBudgets] = await Promise.all([
     prisma.plannedItem.findMany({ where: { active: true } }),
     prisma.openItem.findMany({ where: { paid: false } }),
     prisma.budget.findMany({
       where: { deletedAt: null, active: true, OR: [{ categoryId: null }, { category: { deletedAt: null } }] },
-      select: { kind: true, amount: true, period: true, startDate: true, endDate: true, categoryId: true },
+      select: { id: true, kind: true, amount: true, period: true, startDate: true, endDate: true, categoryId: true },
     }),
     prisma.transaction.groupBy({
       by: ["categoryId"],
@@ -133,6 +133,12 @@ export const getPlanEvents = cache(async (horizonEndISO: string, scenarioId?: st
     getReceivableDelayDays(),
     scenarioId
       ? prisma.scenarioPlannedItem.findMany({ where: { scenarioId, active: true } })
+      : Promise.resolve([]),
+    scenarioId
+      ? prisma.scenarioBudget.findMany({
+          where: { scenarioId, active: true },
+          select: { kind: true, amount: true, period: true, startDate: true, endDate: true, categoryId: true, replacesId: true },
+        })
       : Promise.resolve([]),
   ]);
   const notTransfer = (c: string | null | undefined) => !(c && transferIds.has(c));
@@ -161,7 +167,11 @@ export const getPlanEvents = cache(async (horizonEndISO: string, scenarioId?: st
     }
   }
   const budgetRest = budgetRestEvents({
-    budgets: budgets.map((b) => ({ ...b, period: b.period as BudgetPeriodT })),
+    // Szenario-Budgets (ADR-0009) ersetzen Basis-Budgets monatsgenau ab einem Datum.
+    budgets: applyScenarioBudgets(
+      budgets.map((b) => ({ ...b, period: b.period as BudgetPeriodT })),
+      scenarioBudgets.map((b) => ({ ...b, period: b.period as BudgetPeriodT })),
+    ),
     today,
     horizonEnd,
     actualThisMonth: new Map(

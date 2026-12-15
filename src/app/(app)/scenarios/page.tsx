@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { getSetting } from "@/lib/settings";
 import { CategoryOptions } from "@/components/category-select";
 import {
+  deactivateScenarioBudget,
   deactivateScenarioPlannedItem,
   deleteScenario,
   deleteScenarioAdjustment,
@@ -10,10 +11,12 @@ import {
 } from "@/app/actions/scenarios";
 import { ScenarioForm } from "./scenario-form";
 import { ScenarioItemForm } from "./scenario-item-form";
+import { ScenarioBudgetForm } from "./scenario-budget-form";
 import { NewItemPanel } from "@/components/new-item-panel";
 import { formatCents } from "@/lib/money";
 
 const RHYTHMUS: Record<string, string> = { ONCE: "einmalig", WEEKLY: "wöchentlich", MONTHLY: "monatlich", QUARTERLY: "quartalsweise", YEARLY: "jährlich" };
+const PERIODE: Record<string, string> = { WEEKLY: "Woche", MONTHLY: "Monat", QUARTERLY: "Quartal", YEARLY: "Jahr" };
 const datum = (d: Date | null) => (d ? d.toLocaleDateString("de-DE", { timeZone: "UTC" }) : "offen");
 
 export const dynamic = "force-dynamic";
@@ -26,7 +29,7 @@ function pct(factor: number): string {
 
 export default async function ScenariosPage() {
   const today = new Date();
-  const [scenarios, categories, activeId, basePlanned] = await Promise.all([
+  const [scenarios, categories, activeId, basePlanned, baseBudgets] = await Promise.all([
     prisma.scenario.findMany({
       orderBy: { createdAt: "asc" },
       include: {
@@ -34,6 +37,11 @@ export default async function ScenariosPage() {
         plannedItems: {
           where: { active: true },
           include: { replaces: { select: { name: true, amount: true } } },
+          orderBy: { startDate: "asc" },
+        },
+        budgets: {
+          where: { active: true },
+          include: { replaces: { select: { title: true, amount: true, period: true } } },
           orderBy: { startDate: "asc" },
         },
       },
@@ -45,8 +53,14 @@ export default async function ScenariosPage() {
       select: { id: true, name: true, amount: true },
       orderBy: { name: "asc" },
     }),
+    prisma.budget.findMany({
+      where: { deletedAt: null, active: true, OR: [{ endDate: null }, { endDate: { gte: today } }] },
+      select: { id: true, title: true, amount: true, period: true },
+      orderBy: { title: "asc" },
+    }),
   ]);
   const plannedOptions = basePlanned.map((p) => ({ id: p.id, label: `${p.name} (${formatCents(p.amount)})` }));
+  const budgetOptions = baseBudgets.map((b) => ({ id: b.id, label: `${b.title} (${formatCents(b.amount)}/${PERIODE[b.period] ?? b.period})` }));
   const categoryOptions = categories.filter((c) => !c.isGroup).map((c) => ({ id: c.id, label: c.name }));
 
   return (
@@ -55,7 +69,8 @@ export default async function ScenariosPage() {
       <p className="-mt-4 text-sm text-slate-500">
         Globale Faktoren auf Ein-/Auszahlungen und Zahlungsverzug – zusätzlich pro Kategorie fein
         justierbar. Dazu Szenario-Planposten: zusätzliche Zahlungen (z. B. neue Finanzierung) oder
-        geänderte Beträge bestehender Planposten ab einem Datum. „Auf Übersicht anwenden" merkt sich das Szenario dauerhaft und zeigt es im
+        geänderte Beträge bestehender Planposten ab einem Datum, sowie Szenario-Budgets: ein Budget
+        ab einem Monat mit anderem Betrag (z. B. weniger Benzin nach einem Fahrzeugverkauf). „Auf Übersicht anwenden" merkt sich das Szenario dauerhaft und zeigt es im
         Liquiditätsgraphen der Übersicht als Vergleichslinie neben der Basis-Kurve – jederzeit
         wieder abschaltbar.
       </p>
@@ -80,6 +95,7 @@ export default async function ScenariosPage() {
                 <p className="text-xs text-slate-500">
                   Zuflüsse {pct(s.inflowFactor)} · Abflüsse {pct(s.outflowFactor)} · Verzug{" "}
                   {s.inflowShiftDays} Tage{s.plannedItems.length > 0 ? ` · ${s.plannedItems.length} Szenario-Planposten` : ""}
+                  {s.budgets.length > 0 ? ` · ${s.budgets.length} Szenario-Budgets` : ""}
                 </p>
               </div>
               <div className="flex items-center gap-3">
@@ -128,6 +144,42 @@ export default async function ScenariosPage() {
               )}
               <div className="mt-2">
                 <ScenarioItemForm scenarioId={s.id} plannedItems={plannedOptions} categories={categoryOptions} />
+              </div>
+            </div>
+
+            <div>
+              <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Szenario-Budgets</div>
+              {s.budgets.length > 0 && (
+                <ul className="divide-y divide-slate-100 text-sm">
+                  {s.budgets.map((b) => (
+                    <li key={b.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                      <span className="text-slate-700">
+                        {b.replaces ? (
+                          <>
+                            <span className="badge mr-2 bg-amber-100 text-amber-700">ändert</span>
+                            {b.replaces.title}: {formatCents(b.replaces.amount)} → <strong>{formatCents(b.amount)}</strong>
+                            {" "}je {PERIODE[b.period] ?? b.period}
+                          </>
+                        ) : (
+                          <>
+                            <span className="badge mr-2 bg-brand/10 text-brand-fg">zusätzlich</span>
+                            {b.name}: <strong>{formatCents(b.amount)}</strong> je {PERIODE[b.period] ?? b.period}
+                          </>
+                        )}
+                      </span>
+                      <span className="flex items-center gap-3 text-xs text-slate-500">
+                        ab {datum(b.startDate)} · bis {b.endDate ? datum(b.endDate) : b.replaces ? "Ende Basis-Budget" : "offen"}
+                        <form action={deactivateScenarioBudget}>
+                          <input type="hidden" name="id" value={b.id} />
+                          <button className="text-slate-400 hover:text-red-600" title="entfernen">×</button>
+                        </form>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="mt-2">
+                <ScenarioBudgetForm scenarioId={s.id} budgets={budgetOptions} />
               </div>
             </div>
 

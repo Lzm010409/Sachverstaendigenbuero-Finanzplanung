@@ -117,6 +117,7 @@ model Category {
   budgets      Budget[]
   scenarioAdjustments ScenarioCategoryAdjustment[]
   scenarioPlannedItems ScenarioPlannedItem[]
+  scenarioBudgets      ScenarioBudget[]
   // Neutral / durchlaufend: Konto-zu-Konto-Transfers (Geldtransfer). Solche
   // Umsätze zählen NICHT als Einnahme/Ausgabe (über alle Konten netto null),
   // bleiben aber im Kontostand. Steuern sind KEIN Transfer (echter Abfluss).
@@ -152,6 +153,7 @@ model Budget {
   createdAt   DateTime     @default(now())
   // Soft-Delete: 30 Tage wiederherstellbar, danach endgültig.
   deletedAt   DateTime?
+  scenarioReplacements ScenarioBudget[]
 
   @@index([kind])
   @@index([categoryId])
@@ -337,6 +339,7 @@ model Scenario {
   isDefault          Boolean                      @default(false)
   categoryAdjustments ScenarioCategoryAdjustment[]
   plannedItems       ScenarioPlannedItem[]
+  budgets            ScenarioBudget[]
   createdAt          DateTime                     @default(now())
 }
 
@@ -367,6 +370,28 @@ model ScenarioPlannedItem {
 
 // Kategoriespezifischer Faktor innerhalb eines Szenarios (überschreibt den
 // globalen Faktor für Beträge dieser Kategorie).
+// Budget nur für ein Szenario (ADR-0009): zusätzlich oder ersetzt ein Basis-
+// Budget monatsgenau im Zeitraum [startDate, endDate ?? Ende des Basis-Budgets].
+model ScenarioBudget {
+  id         String       @id @default(cuid())
+  scenarioId String
+  scenario   Scenario     @relation(fields: [scenarioId], references: [id], onDelete: Cascade)
+  name       String
+  kind       CategoryKind
+  amount     Int          @default(0) // Cent, positiv, je Periode
+  period     BudgetPeriod @default(MONTHLY)
+  startDate  DateTime
+  endDate    DateTime?
+  categoryId String?
+  category   Category?    @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  replacesId String?
+  replaces   Budget?      @relation(fields: [replacesId], references: [id], onDelete: Cascade)
+  active     Boolean      @default(true)
+  createdAt  DateTime     @default(now())
+
+  @@index([scenarioId])
+}
+
 model ScenarioCategoryAdjustment {
   id         String   @id @default(cuid())
   scenarioId String

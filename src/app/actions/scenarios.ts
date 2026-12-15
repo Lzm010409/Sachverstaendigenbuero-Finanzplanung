@@ -5,6 +5,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { getSetting, setSetting } from "@/lib/settings";
 import { scenarioItemArgsFromForm } from "@/lib/scenario-item-form";
+import { scenarioBudgetArgsFromForm } from "@/lib/scenario-budget-form";
 import { callMcpTool } from "@/lib/mcp-tools";
 import { log } from "@/lib/logger";
 import type { FormState } from "./types";
@@ -118,6 +119,30 @@ export async function deactivateScenarioPlannedItem(formData: FormData) {
   const id = String(formData.get("id") ?? "");
   if (!id) return;
   await prisma.scenarioPlannedItem.update({ where: { id }, data: { active: false } });
+  revalidatePath("/scenarios");
+  revalidatePath("/");
+}
+
+/**
+ * Szenario-Budget anlegen (Basis-Budget ab Datum ändern, ADR-0009). Nutzt das
+ * MCP-Werkzeug `create_scenario_budget`, damit UI und Connector gleich prüfen.
+ */
+export async function createScenarioBudget(formData: FormData): Promise<FormState> {
+  const args = scenarioBudgetArgsFromForm((k) => formData.get(k));
+  if ("error" in args) return { error: args.error };
+  const res = await callMcpTool("create_scenario_budget", args);
+  if (!res.ok) return { error: res.error };
+  log.info("szenario_budget_angelegt", { scenarioId: args.scenarioId });
+  revalidatePath("/scenarios");
+  revalidatePath("/");
+  return { ok: true };
+}
+
+/** Szenario-Budget entfernen (weich: active=false). */
+export async function deactivateScenarioBudget(formData: FormData) {
+  const id = String(formData.get("id") ?? "");
+  if (!id) return;
+  await prisma.scenarioBudget.update({ where: { id }, data: { active: false } });
   revalidatePath("/scenarios");
   revalidatePath("/");
 }

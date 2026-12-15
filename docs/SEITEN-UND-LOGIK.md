@@ -106,8 +106,19 @@ Wird es knapp? Wie läuft der Monat? Was steht noch aus?
   (Auswahl je Gerät in `localStorage`, Schlüssel `dash:kpis:v2`).
 - **„Braucht Aufmerksamkeit":** die wichtigsten 5 Hinweise aller Bereiche
   (Fehler → Warnung → Info) statt einzelner Warnkästen; Link zu allen Hinweisen.
-- **Cashflow-Chart** (6 Monate zurück + 6 voraus, blätterbar via `?offset`): Balken
-  realisiert vs. geplant + Liquiditäts-Linie + Mindestliquiditäts-Schwelle.
+- **Zeitraum** (`src/lib/overview-range.ts`): „±6 Monate" (6 zurück + 6 voraus,
+  blätterbar via `?offset`) oder **„Kalenderjahr"** (`?y=2027`, Jan–Dez, blätterbar
+  laufendes Jahr −3 … +2). Darüber eine Summenzeile für den Zeitraum: Liquidität
+  Anfang, Einzahlungen, Auszahlungen, Ergebnis, Liquidität Ende (im Kalenderjahr
+  1.1./31.12.).
+- **Szenario-Auswahl** (`?s=<id>`, `?s=basis` = Basis; ohne Parameter gilt das auf der
+  Szenario-Seite aktivierte Szenario): Mit Szenario zeigen **Graph, Summenzeile und
+  Monatstabelle die Szenario-Werte** (Faktoren und Szenario-Planposten wirken ab
+  morgen, vergangene Monate bleiben Ist); die Basis läuft als gestrichelte
+  Vergleichslinie mit und steht in der Summenzeile als „Basis …" darunter.
+  Kennzahlen-Kacheln und Budget-Status bleiben Basis/Ist.
+- **Cashflow-Chart**: Balken realisiert vs. geplant + Liquiditäts-Linie +
+  Mindestliquiditäts-Schwelle (+ Basis-Linie, wenn ein Szenario gewählt ist).
 - **Budget-Status-Karte:** Monat wählbar (`?bm`), Balken je Kategorie mit Ist/Soll/
   Hochrechnung; weißer Hintergrund, nur der Balken trägt die Ampel; Ausgaben zuerst,
   sortiert nach erwarteter Überschreitung in €.

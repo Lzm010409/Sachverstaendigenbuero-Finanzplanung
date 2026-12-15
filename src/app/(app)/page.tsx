@@ -15,6 +15,9 @@ import { CustomKpiCard } from "@/components/custom-kpi-card";
 import { getCustomKpiDefs, computeCustomKpis } from "@/lib/custom-kpi";
 import { PivotSections } from "./pivot-sections";
 import { AttentionList } from "@/components/page-alerts";
+import { ScenarioSelect } from "@/components/scenario-select";
+import { todayUTC } from "@/lib/dates";
+import { BASIS, overviewHref, rangeTotals, resolveOverviewRange, resolveOverviewScenario } from "@/lib/overview-range";
 
 export const dynamic = "force-dynamic";
 
@@ -59,28 +62,37 @@ function SummaryRow({
 export default async function DashboardPage({
   searchParams,
 }: {
-  searchParams: Promise<{ offset?: string; bm?: string; s?: string }>;
+  searchParams: Promise<{ offset?: string; bm?: string; s?: string; y?: string }>;
 }) {
   const sp = await searchParams;
-  const offset = Math.max(0, Number(sp.offset) || 0);
+  const today = todayUTC();
+  // Zeitraum: rollierend (6 zurück / 6 voraus, ?offset=) oder Kalenderjahr (?y=).
+  const range = resolveOverviewRange(sp, today);
+  const offset = range.mode === "rolling" ? range.offset : 0;
+  const year = range.mode === "year" ? range.year : null;
   const bm = Math.min(0, Math.max(-24, Number(sp.bm) || 0)); // Budget-Monat (0 = aktuell, negativ = zurück)
-  // Aktives Szenario: ?s= (Vorschau) hat Vorrang, sonst das persistierte.
-  // Die Übersicht bleibt auf Basiswerten; das Szenario läuft als Vergleichs-
-  // linie im Graphen mit.
+  // Szenario: ?s= hat Vorrang (?s=basis = Basis), sonst das gespeicherte aktive.
+  // Mit Szenario zeigen Graph und Monatstabelle die Szenario-Werte; die Basis
+  // läuft als gestrichelte Vergleichslinie mit. Kennzahlen bleiben Basis/Ist.
   const activeSetting = (await getSetting("scenario.activeId")) || undefined;
-  const scenarioId = sp.s || activeSetting || undefined;
-  const [kpiList, matrix, forecast, planning, budgetStatus, activeScenario] = await Promise.all([
+  const scenarioId = resolveOverviewScenario(sp.s, activeSetting);
+  const [kpiList, baseMatrix, forecast, planning, budgetStatus, scenarios] = await Promise.all([
     getDashboardKpis(),
-    getCashflowMatrix(6, 6, offset),
+    getCashflowMatrix(range.monthsBack, range.monthsForward, range.monthOffset),
     getForecast(180),
     getPlanningSettings(),
     getBudgetStatus(bm),
-    scenarioId ? prisma.scenario.findUnique({ where: { id: scenarioId }, select: { id: true, name: true } }) : Promise.resolve(null),
+    prisma.scenario.findMany({ select: { id: true, name: true }, orderBy: { name: "asc" } }),
   ]);
+  const activeScenario = scenarioId ? (scenarios.find((x) => x.id === scenarioId) ?? null) : null;
+  // Nur rechnen, wenn das Szenario (noch) existiert.
+  const scenarioMatrix = activeScenario
+    ? await getCashflowMatrix(range.monthsBack, range.monthsForward, range.monthOffset, activeScenario.id)
+    : null;
+  const matrix = scenarioMatrix ?? baseMatrix;
   const { months } = matrix;
-  // Szenario-Liquiditätskurve (nur die End-Liquidität je Monat) für die
-  // Vergleichslinie – nur berechnen, wenn das Szenario noch existiert.
-  const scenarioMatrix = activeScenario ? await getCashflowMatrix(6, 6, offset, activeScenario.id) : null;
+  const totals = rangeTotals(months);
+  const baseTotals = scenarioMatrix ? rangeTotals(baseMatrix.months) : null;
 
   // Eigene Kennzahlen, die für die Übersicht markiert sind.
   const customDefs = await getCustomKpiDefs({ showOnDashboard: true });
@@ -89,13 +101,23 @@ export default async function DashboardPage({
   // Budget-Monats-Navigation (behält den Cashflow-Offset bei).
   const bmQs = (o: number) => {
     const p = new URLSearchParams();
-    if (offset > 0) p.set("offset", String(offset));
+    if (year) p.set("y", String(year));
+    else if (offset > 0) p.set("offset", String(offset));
+    if (sp.s) p.set("s", sp.s);
     if (o !== 0) p.set("bm", String(o));
     const s = p.toString();
     return s ? `/?${s}` : "/";
   };
-  const rangeLabel = `${months[0]?.label} – ${months[months.length - 1]?.label}`;
-  const qs = (o: number) => (o > 0 ? `/?offset=${o}` : "/");
+  const rangeLabel = year ? `Jahr ${year}` : `${months[0]?.label} – ${months[months.length - 1]?.label}`;
+  const thisYear = today.getUTCFullYear();
+  // Szenario bleibt beim Blättern erhalten (nur wenn per URL gewählt).
+  const sKeep = sp.s ?? null;
+  const qs = (o: number) => overviewHref({ offset: o, s: sKeep });
+  const yq = (y: number) => overviewHref({ y, s: sKeep });
+  const scenarioOptions = [
+    { value: BASIS, label: "Basis (ohne Szenario)", href: overviewHref({ y: year, offset, s: BASIS }) },
+    ...scenarios.map((x) => ({ value: x.id, label: x.name, href: overviewHref({ y: year, offset, s: x.id }) })),
+  ];
 
 
   return (
@@ -106,16 +128,47 @@ export default async function DashboardPage({
           <p className="text-sm text-slate-500">Liquidität, Ein- und Auszahlungen je Monat</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-1">
-            <Link href={qs(offset + 6)} className="btn-secondary px-2 py-1 text-sm" title="6 Monate früher">◄</Link>
-            <span className="min-w-[150px] text-center text-sm text-slate-600">{rangeLabel}</span>
-            {offset > 0 ? (
-              <Link href={qs(Math.max(0, offset - 6))} className="btn-secondary px-2 py-1 text-sm" title="6 Monate später">►</Link>
-            ) : (
-              <span className="btn-secondary cursor-not-allowed px-2 py-1 text-sm opacity-40">►</span>
-            )}
-            {offset > 0 && <Link href="/" className="ml-1 text-xs text-brand hover:underline">heute</Link>}
+          <ScenarioSelect options={scenarioOptions} value={activeScenario?.id ?? BASIS} />
+          <div className="flex items-center rounded-md border border-slate-200 text-sm" role="group" aria-label="Zeitraum">
+            <Link
+              href={qs(0)}
+              className={`px-2 py-1 ${year ? "text-slate-600 hover:bg-slate-50" : "bg-brand/10 font-medium text-brand-fg"}`}
+            >
+              ±6 Monate
+            </Link>
+            <Link
+              href={yq(year ?? thisYear)}
+              className={`border-l border-slate-200 px-2 py-1 ${year ? "bg-brand/10 font-medium text-brand-fg" : "text-slate-600 hover:bg-slate-50"}`}
+            >
+              Kalenderjahr
+            </Link>
           </div>
+          {year ? (
+            <div className="flex items-center gap-1">
+              {year > thisYear - 3 ? (
+                <Link href={yq(year - 1)} className="btn-secondary px-2 py-1 text-sm" title="Jahr zurück">◄</Link>
+              ) : (
+                <span className="btn-secondary cursor-not-allowed px-2 py-1 text-sm opacity-40">◄</span>
+              )}
+              <span className="min-w-[90px] text-center text-sm text-slate-600">{rangeLabel}</span>
+              {year < thisYear + 2 ? (
+                <Link href={yq(year + 1)} className="btn-secondary px-2 py-1 text-sm" title="Jahr vor">►</Link>
+              ) : (
+                <span className="btn-secondary cursor-not-allowed px-2 py-1 text-sm opacity-40">►</span>
+              )}
+            </div>
+          ) : (
+            <div className="flex items-center gap-1">
+              <Link href={qs(offset + 6)} className="btn-secondary px-2 py-1 text-sm" title="6 Monate früher">◄</Link>
+              <span className="min-w-[150px] text-center text-sm text-slate-600">{rangeLabel}</span>
+              {offset > 0 ? (
+                <Link href={qs(Math.max(0, offset - 6))} className="btn-secondary px-2 py-1 text-sm" title="6 Monate später">►</Link>
+              ) : (
+                <span className="btn-secondary cursor-not-allowed px-2 py-1 text-sm opacity-40">►</span>
+              )}
+              {offset > 0 && <Link href={qs(0)} className="ml-1 text-xs text-brand hover:underline">heute</Link>}
+            </div>
+          )}
           <Link href="/scenarios" className="text-sm font-medium text-brand hover:underline">
             Szenarien →
           </Link>
@@ -126,12 +179,19 @@ export default async function DashboardPage({
         <div className="card flex flex-wrap items-center justify-between gap-3 border-brand/30 bg-brand/5">
           <div className="text-sm text-slate-700">
             <span className="mr-2">🎚️</span>
-            Szenario <strong>„{activeScenario.name}"</strong> läuft als <span className="font-medium text-violet-600">Vergleichslinie</span> im
-            Liquiditätsgraphen mit. Die übrigen Werte bleiben Basiswerte.
+            Graph und Monatstabelle zeigen das Szenario <strong>„{activeScenario.name}"</strong> (ab morgen; vergangene
+            Monate bleiben Ist). Die <span className="font-medium text-violet-600">gestrichelte Linie</span> ist die Basis.
+            Kennzahlen und Budget-Status bleiben Basiswerte.
           </div>
-          <form action={clearActiveScenario}>
-            <button className="btn-secondary px-3 py-1 text-sm">Szenario entfernen</button>
-          </form>
+          {!sp.s && activeSetting === activeScenario.id ? (
+            <form action={clearActiveScenario}>
+              <button className="btn-secondary px-3 py-1 text-sm">Szenario entfernen</button>
+            </form>
+          ) : (
+            <Link href={overviewHref({ y: year, offset, s: BASIS })} className="btn-secondary px-3 py-1 text-sm">
+              Zur Basis
+            </Link>
+          )}
         </div>
       )}
 
@@ -154,6 +214,28 @@ export default async function DashboardPage({
       {/* Eine Liste statt einzelner Warnkästen: Liquidität, Forderungen, Budgets … */}
       <AttentionList />
 
+      {totals && (
+        <div className="card grid grid-cols-2 gap-4 sm:grid-cols-5">
+          {[
+            { label: year ? `Liquidität 1.1.${year}` : "Liquidität Anfang", value: totals.startLiquidity, base: baseTotals?.startLiquidity },
+            { label: "Einzahlungen", value: totals.inflow, base: baseTotals?.inflow },
+            { label: "Auszahlungen", value: -totals.outflow, base: baseTotals ? -baseTotals.outflow : undefined },
+            { label: "Ergebnis", value: totals.net, base: baseTotals?.net },
+            { label: year ? `Liquidität 31.12.${year}` : "Liquidität Ende", value: totals.endLiquidity, base: baseTotals?.endLiquidity },
+          ].map((t) => (
+            <div key={t.label}>
+              <div className="text-xs text-slate-500">{t.label}</div>
+              <div className={`text-lg font-semibold tabular-nums ${t.value < 0 ? "text-red-600" : "text-slate-900"}`}>
+                {formatCents(t.value)}
+              </div>
+              {t.base !== undefined && (
+                <div className="text-xs text-slate-400 tabular-nums">Basis {formatCents(t.base)}</div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
       <div className="card">
         <CashflowChart
           points={months.map((m) => ({
@@ -169,8 +251,8 @@ export default async function DashboardPage({
             isCurrent: m.isCurrent,
           }))}
           thresholdCents={planning.minLiquidityCents}
-          scenarioLiquidity={scenarioMatrix ? scenarioMatrix.months.map((m) => m.endLiquidity) : undefined}
-          scenarioName={activeScenario?.name}
+          scenarioLiquidity={scenarioMatrix ? baseMatrix.months.map((m) => m.endLiquidity) : undefined}
+          scenarioName={scenarioMatrix ? "Basis" : undefined}
         />
         <div className="mt-2 flex flex-wrap gap-4 text-xs text-slate-500">
           <span className="flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm bg-emerald-500" /> Einzahlung realisiert</span>
@@ -179,7 +261,7 @@ export default async function DashboardPage({
           <span className="flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm bg-red-300" /> Auszahlung geplant</span>
           <span className="flex items-center gap-1"><span className="inline-block h-0.5 w-4 bg-[#007FFF]" /> Liquidität</span>
           {activeScenario && (
-            <span className="flex items-center gap-1"><span className="inline-block h-0.5 w-4 border-t-2 border-dashed border-violet-500" /> Liquidität ({activeScenario.name})</span>
+            <span className="flex items-center gap-1"><span className="inline-block h-0.5 w-4 border-t-2 border-dashed border-violet-500" /> Liquidität (Basis)</span>
           )}
         </div>
       </div>

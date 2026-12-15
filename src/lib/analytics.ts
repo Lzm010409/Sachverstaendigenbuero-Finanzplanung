@@ -290,13 +290,13 @@ const MONTHS_LONG = [
 export async function getCashflowMatrix(
   monthsBack = 6,
   monthsForward = 6,
-  monthOffset = 0, // 0 = aktuell; > 0 verschiebt das Fenster um n Monate zurück
+  monthOffset = 0, // 0 = aktuell; > 0 verschiebt das Fenster um n Monate zurück, < 0 in die Zukunft
   scenarioId?: string, // optional: Szenario-Faktoren auf die Zukunft anwenden
 ): Promise<CashflowMatrix> {
   const { occurrencesBetween } = await import("./recurrence");
   const today = todayUTC();
   const scenario = await getScenarioConfig(scenarioId);
-  const back = Math.max(0, Math.floor(monthOffset));
+  const back = Math.floor(monthOffset);
   const curMonthStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
   // Fenstermitte um `back` Monate in die Vergangenheit verschieben.
   const windowCenter = addMonths(curMonthStart, -back);

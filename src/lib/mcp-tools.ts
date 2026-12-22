@@ -168,7 +168,7 @@ const READ_DATA: McpTool[] = [
       });
       return cats.map((c) => ({
         id: c.id, name: c.name, art: c.kind, ueberkategorie: c.isGroup, parentId: c.parentId, farbe: c.color,
-        geldtransfer: c.isTransfer, regeln: c._count.rules, umsaetze: c._count.transactions, imPapierkorb: !!c.deletedAt,
+        geldtransfer: c.isTransfer, nichtGewinnwirksam: c.notInProfit, regeln: c._count.rules, umsaetze: c._count.transactions, imPapierkorb: !!c.deletedAt,
       }));
     },
   }),
@@ -588,9 +588,9 @@ const WRITE: McpTool[] = [
   }),
   tool({
     name: "update_category", write: true,
-    description: "Kategorie ändern: Name, Farbe, Überkategorie, Geldtransfer-Kennzeichen.",
-    inputSchema: schema({ id: S.id("Kategorie-ID"), name: S.str("Name"), color: S.str("Farbe (#rrggbb)"), parentId: S.id("Überkategorie-ID (leer = keine)"), isTransfer: S.bool("neutraler Geldtransfer") }, ["id"]),
-    args: z.object({ id, name: z.string().min(1).max(100).optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), parentId: id.nullable().optional(), isTransfer: z.boolean().optional() }).strict(),
+    description: "Kategorie ändern: Name, Farbe, Überkategorie, Geldtransfer-Kennzeichen, nicht gewinnwirksam (für die Steuerschätzung: Privatentnahmen, ESt/GewSt, Tilgung).",
+    inputSchema: schema({ id: S.id("Kategorie-ID"), name: S.str("Name"), color: S.str("Farbe (#rrggbb)"), parentId: S.id("Überkategorie-ID (leer = keine)"), isTransfer: S.bool("neutraler Geldtransfer"), notInProfit: S.bool("nicht gewinnwirksam (Steuerschätzung)") }, ["id"]),
+    args: z.object({ id, name: z.string().min(1).max(100).optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), parentId: id.nullable().optional(), isTransfer: z.boolean().optional(), notInProfit: z.boolean().optional() }).strict(),
     run: async (a) => {
       const cur = await prisma.category.findUnique({ where: { id: a.id }, select: { kind: true, isGroup: true } });
       if (!cur) throw new ToolError("Kategorie nicht gefunden.");
@@ -598,7 +598,7 @@ const WRITE: McpTool[] = [
         if (cur.isGroup) throw new ToolError("Überkategorien haben keine Überkategorie (eine Ebene).");
         await assertParentGroup(a.parentId, cur.kind);
       }
-      await prisma.category.update({ where: { id: a.id }, data: { name: a.name, color: a.color, parentId: a.parentId, isTransfer: a.isTransfer } });
+      await prisma.category.update({ where: { id: a.id }, data: { name: a.name, color: a.color, parentId: a.parentId, isTransfer: a.isTransfer, notInProfit: a.notInProfit } });
       return { id: a.id };
     },
   }),
@@ -879,6 +879,102 @@ const WRITE: McpTool[] = [
         },
       });
       return { id: a.id };
+    },
+  }),
+
+  // --- Ertragsteuer-Schätzung (ADR-0010)
+  tool({
+    name: "get_tax_estimate",
+    description: "Schätzung der ESt-/GewSt-Abschlusszahlung je Jahr mit Steuerprofil: Gewinn-Hochrechnung (BWA-Kurzbericht + Ist/Plan der Folgemonate − restliche AfA), Steuern, festgesetzte Vorauszahlungen, Abschlusszahlung vorsichtig/pessimistisch (pessimistisch = in der BWA gebuchte GewSt zurückgerechnet), BWA-Stand und Verlauf. Planungswert, keine Steuerberatung. EUR.",
+    inputSchema: schema({ year: S.int("nur dieses Jahr (optional)", 2020, 2100) }),
+    args: z.object({ year: z.number().int().min(2020).max(2100).optional() }).strict(),
+    run: async ({ year }) => {
+      const { estimateYear, estimateAllYears } = await import("./tax-estimate");
+      const list = year ? [await estimateYear(year)].filter((x) => x !== null) : await estimateAllYears();
+      const history = await prisma.taxEstimate.findMany({ where: year ? { year } : {}, orderBy: { createdAt: "desc" }, take: 24 });
+      const bwas = await prisma.bwaReport.findMany({ where: year ? { year } : {}, orderBy: [{ year: "desc" }, { month: "desc" }], take: 24 });
+      const tax = (t: import("./income-tax").TaxResult) => ({
+        est: e(t.incomeTax), soli: e(t.solidarity), kist: e(t.churchTax), estGesamt: e(t.incomeTaxTotal),
+        gewst: e(t.tradeTax), gewstMessbetrag: e(t.tradeTaxAssessmentBase), anrechnung35: e(t.tradeTaxCredit),
+        abschlussEst: e(t.settlementIncomeTax), abschlussGewst: e(t.settlementTradeTax), abschlussGesamt: e(t.settlementTotal),
+      });
+      return {
+        jahre: list.map((x) => x && ({
+          jahr: x.year, bwaBisMonat: x.bwaMonth, bwaQuelle: x.bwaSource, tarifJahr: x.tariffYear,
+          gewinn: {
+            vorsichtig: e(x.profit.low), pessimistisch: e(x.profit.high), bwaErgebnis: e(x.profit.bwaResultYtd),
+            gewstAusBwaZurueckgerechnet: e(x.profit.tradeTaxBookedYtd), folgemonateIstPlan: e(x.profit.monthsAfterBwa),
+            restlicheAfa: e(x.profit.afaRest), korrektur: e(x.profit.adjustment),
+          },
+          vorsichtig: tax(x.low), pessimistisch: tax(x.high), hinweise: x.notes,
+        })),
+        bwaBerichte: bwas.map((b) => ({ jahr: b.year, monat: b.month, ergebnisKum: e(b.resultYtd), einnahmenKum: e(b.incomeYtd), afaKum: e(b.afaYtd), quelle: b.source })),
+        verlauf: history.map((h) => ({ jahr: h.year, am: d(h.createdAt), anlass: h.trigger, bwaBisMonat: h.bwaMonth, abschlussVorsichtig: e(h.settlementLow), abschlussPessimistisch: e(h.settlementHigh), gewinnPessimistisch: e(h.profitHigh) })),
+      };
+    },
+  }),
+  tool({
+    name: "set_tax_profile", write: true,
+    description: "Steuerprofil je Veranlagungsjahr anlegen/ändern (Angaben aus dem letzten Bescheid, EUR) und die Schätzung neu rechnen. Keine Steuer-ID, keine Namen speichern. Optional: Planposten, der als „Nachzahlung (Schätzung)“ nachgeführt wird, mit Untergrenze (nie darunter).",
+    inputSchema: schema({
+      year: S.int("Veranlagungsjahr", 2020, 2100), hebesatzPct: S.int("Hebesatz GewSt in %", 200, 900),
+      otherIncomeEur: S.eur("übrige Einkünfte (Lohn, Vermietung …)"), deductionsEur: S.eur("Sonderausgaben + außergewöhnliche Belastungen"),
+      childAllowanceEur: S.eur("Freibeträge für Kinder gesamt"), childBenefitEur: S.eur("Kindergeld im Jahr"),
+      withheldTaxEur: S.eur("anrechenbare Lohnsteuer/KiSt/Soli"), churchTaxPct: S.int("Kirchensteuersatz in % (0 = keine)", 0, 9),
+      splitting: S.bool("Zusammenveranlagung"), incomeTaxAdjustmentEur: S.eur("feste ESt-Zu-/Abschläge (z. B. Kapitalerträge +, Handwerker −)"),
+      prepaymentIncomeTaxEur: S.eur("festgesetzte ESt-Vorauszahlungen inkl. Soli/KiSt"), prepaymentTradeTaxEur: S.eur("festgesetzte GewSt-Vorauszahlungen"),
+      profitAdjustmentEur: S.eur("pauschale Gewinnkorrektur (Abschlussbuchungen)"),
+      settlementPlannedItemId: S.id("Planposten für die Nachzahlung (leer = keiner)"), settlementFloorEur: S.eur("Untergrenze dieses Planpostens (positiv)"),
+      note: S.str("Notiz (ohne personenbezogene Daten)"),
+    }, ["year"]),
+    args: z.object({
+      year: z.number().int().min(2020).max(2100), hebesatzPct: z.number().int().min(200).max(900).optional(),
+      otherIncomeEur: eur.optional(), deductionsEur: posEur.optional(), childAllowanceEur: posEur.optional(), childBenefitEur: posEur.optional(),
+      withheldTaxEur: posEur.optional(), churchTaxPct: z.number().int().min(0).max(9).optional(), splitting: z.boolean().optional(),
+      incomeTaxAdjustmentEur: eur.optional(), prepaymentIncomeTaxEur: posEur.optional(), prepaymentTradeTaxEur: posEur.optional(),
+      profitAdjustmentEur: eur.optional(), settlementPlannedItemId: id.nullable().optional(), settlementFloorEur: posEur.nullable().optional(),
+      note: z.string().max(500).optional(),
+    }).strict(),
+    run: async (a) => {
+      if (a.settlementPlannedItemId) {
+        const item = await prisma.plannedItem.findUnique({ where: { id: a.settlementPlannedItemId }, select: { id: true } });
+        if (!item) throw new ToolError("Planposten nicht gefunden.");
+      }
+      const c = (v: number | undefined) => (v === undefined ? undefined : eurToCents(v));
+      const data = {
+        hebesatzPct: a.hebesatzPct, otherIncome: c(a.otherIncomeEur), deductions: c(a.deductionsEur), childAllowance: c(a.childAllowanceEur),
+        childBenefit: c(a.childBenefitEur), withheldTax: c(a.withheldTaxEur), churchTaxPct: a.churchTaxPct, splitting: a.splitting,
+        incomeTaxAdjustment: c(a.incomeTaxAdjustmentEur), prepaymentIncomeTax: c(a.prepaymentIncomeTaxEur), prepaymentTradeTax: c(a.prepaymentTradeTaxEur),
+        profitAdjustment: c(a.profitAdjustmentEur), settlementPlannedItemId: a.settlementPlannedItemId,
+        settlementFloor: a.settlementFloorEur === undefined ? undefined : a.settlementFloorEur === null ? null : eurToCents(a.settlementFloorEur),
+        note: a.note,
+      };
+      await prisma.taxProfile.upsert({ where: { year: a.year }, create: { year: a.year, ...data }, update: data });
+      const { recordTaxEstimates } = await import("./tax-estimate");
+      const est = await recordTaxEstimates("profil");
+      const mine = est.find((x) => x.year === a.year);
+      return { jahr: a.year, abschlussPessimistisch: mine ? e(mine.high.settlementTotal) : null, abschlussVorsichtig: mine ? e(mine.low.settlementTotal) : null };
+    },
+  }),
+  tool({
+    name: "set_bwa_report", write: true,
+    description: "Werte eines BWA-Kurzberichts (Einnahmen-Ausgaben-BWA, kumulierte Spalte) erfassen und die Steuerschätzung neu rechnen. Ein Bericht je Jahr/Monat; ein neuer ersetzt den alten.",
+    inputSchema: schema({
+      year: S.int("Jahr", 2020, 2100), month: S.int("letzter Monat des Berichts", 1, 12),
+      incomeYtdEur: S.eur("Betriebseinnahmen kumuliert"), expensesYtdEur: S.eur("Betriebsausgaben kumuliert"),
+      resultYtdEur: S.eur("vorläufiges Ergebnis kumuliert"), afaYtdEur: S.eur("Abschreibungen kumuliert"),
+    }, ["year", "month", "incomeYtdEur", "expensesYtdEur", "resultYtdEur"]),
+    args: z.object({
+      year: z.number().int().min(2020).max(2100), month: z.number().int().min(1).max(12),
+      incomeYtdEur: eur, expensesYtdEur: eur, resultYtdEur: eur, afaYtdEur: posEur.optional(),
+    }).strict(),
+    run: async (a) => {
+      const { saveBwa, validateBwa } = await import("./bwa-import");
+      const v = { year: a.year, month: a.month, incomeYtd: eurToCents(a.incomeYtdEur), expensesYtd: eurToCents(a.expensesYtdEur), resultYtd: eurToCents(a.resultYtdEur), afaYtd: eurToCents(a.afaYtdEur ?? 0) };
+      const err = validateBwa(v);
+      if (err) throw new ToolError(err);
+      const est = await saveBwa(v, "mcp");
+      return { gespeichert: `${a.month}/${a.year}`, schaetzung: est.map((x) => ({ jahr: x.year, abschlussVorsichtig: e(x.low.settlementTotal), abschlussPessimistisch: e(x.high.settlementTotal) })) };
     },
   }),
 

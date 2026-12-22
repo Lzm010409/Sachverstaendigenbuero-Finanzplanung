@@ -76,7 +76,7 @@ export const NAV_GROUPS: NavGroupDef[] = [
     items: [
       { href: "/forecast", label: "Liquiditätsvorschau", icon: "🔮", match: ["/calendar"] },
       { href: "/breakdown", label: "Soll/Ist", icon: "📐", match: ["/plan-actual"] },
-      { href: "/tax", label: "Steuer-Vorschau", icon: "🧮" },
+      { href: "/tax", label: "Steuern", icon: "🧮" },
       { href: "/report", label: "Bericht", icon: "📄" },
     ],
   },

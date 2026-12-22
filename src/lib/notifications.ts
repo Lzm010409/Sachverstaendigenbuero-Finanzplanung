@@ -69,6 +69,22 @@ export async function buildDigest(): Promise<Digest> {
   if (alerts.length === 0) {
     alerts.push({ level: "info", title: "Alles im grünen Bereich", detail: "Keine Auffälligkeiten erkannt." });
   }
+  // Ertragsteuer-Schätzung (ADR-0010): je Jahr mit Profil eine Zeile.
+  try {
+    const { estimateAllYears } = await import("./tax-estimate");
+    for (const t of await estimateAllYears()) {
+      if (t.year < today.getUTCFullYear() - 1) continue;
+      const hi = t.high.settlementTotal;
+      alerts.push({
+        level: hi > 0 ? "warn" : "info",
+        title: `Steuer ${t.year}: Abschlusszahlung voraussichtlich ${formatCents(t.low.settlementTotal)} bis ${formatCents(hi)}`,
+        detail: `Plus = Nachzahlung, minus = Erstattung. ESt/Soli/KiSt und GewSt abzüglich festgesetzter Vorauszahlungen; Stand ${t.bwaMonth > 0 ? `BWA bis ${t.bwaMonth}/${t.year}` : "ohne BWA"} plus Ist und Plan. Planungswert, keine Steuerberechnung.`,
+        href: "/tax",
+      });
+    }
+  } catch {
+    // Schätzung ist optional – der Digest darf daran nicht scheitern.
+  }
 
   const overdueBuckets = recv.buckets.filter((b) => b.minDays >= 1);
   const weeks = weekly.weeks;

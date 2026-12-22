@@ -426,7 +426,7 @@ quartalsweise, ~365 T → jährlich. Vorschlagsbetrag = Median.
 
 ---
 
-## Steuer-Vorschau (`/tax`)
+## Steuern (`/tax`)
 
 **Was sie zeigt:** **USt-Zahllast je Voranmeldungszeitraum** (Fälligkeit = 10. des Folgemonats).
 
@@ -436,6 +436,23 @@ quartalsweise, ~365 T → jährlich. Vorschlagsbetrag = Median.
 - **Ohne Token:** Schätzung aus den gebuchten Umsätzen bei einheitlichem Satz –
   Netto = `Brutto / (1 + Satz)`, USt = Brutto − Netto.
 - **Zahllast** = `USt auf Erlöse − Vorsteuer` (positiv = zahlen). Zyklus standardmäßig monatlich.
+
+**Ertragsteuer-Schätzung (ADR-0010, `src/lib/tax-estimate.ts`, `src/lib/income-tax.ts`)**
+- Je Jahr mit **Steuerprofil** (Angaben aus dem letzten Bescheid, MCP `set_tax_profile`): erwartete
+  **Abschlusszahlung** = ESt + Soli + KiSt − anrechenbare Lohnsteuer − festgesetzte ESt-Vorauszahlungen,
+  plus GewSt − festgesetzte GewSt-Vorauszahlungen. Plus = Nachzahlung.
+- **Gewinn** = Ergebnis des letzten **BWA-Kurzberichts** (PDF-Upload auf der Seite oder MCP `set_bwa_report`)
+  + gewinnwirksamer Saldo der Monate danach aus der Monatsmatrix (Vergangenheit Ist, Zukunft Plan, Basis ohne
+  Szenario; Kategorien mit „nicht gewinnwirksam“ ausgenommen) − restliche AfA (AfA-Durchschnitt der BWA)
+  + Korrektur laut Profil. **Pessimistisch** zusätzlich + die bis zum BWA-Monat gezahlte Gewerbesteuer, weil die
+  BWA sie als Ausgabe bucht, steuerlich aber nicht abziehbar ist.
+- **Steuer:** § 32a-Tarif (2024–2026; spätere Jahre mit dem letzten Tarif, Hinweis), Splitting,
+  Günstigerprüfung Kinderfreibetrag/Kindergeld, § 35 (4 × Messbetrag, max. GewSt bzw. ESt), Soli mit
+  Freigrenze/Milderungszone, KiSt ohne § 35; GewSt: Gewinn auf 100 € abgerundet − 24.500 € × 3,5 % × Hebesatz.
+- **Verlauf:** gespeichert bei BWA-Upload, Profiländerung, „Neu berechnen“ und einmal je Woche (Scheduler).
+  Ein verknüpfter Planposten „Nachzahlung (Schätzung)“ wird nachgeführt: Betrag = pessimistische
+  Abschlusszahlung, nie unter der Untergrenze aus dem Profil.
+- Auch im Wochenbericht als Hinweis je Jahr.
 
 ---
 

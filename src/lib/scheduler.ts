@@ -93,9 +93,24 @@ async function purgeExpiredCategories(): Promise<void> {
   }
 }
 
+/** Steuerschätzung einmal je Kalenderwoche speichern (ADR-0010), unabhängig vom Mailversand. */
+async function runWeeklyTaxEstimate(): Promise<void> {
+  try {
+    const { runWeeklyTaxEstimateIfDue } = await import("./tax-estimate");
+    const ran = await runWeeklyTaxEstimateIfDue((await getSetting("tax.lastWeeklyEstimate")) ?? null);
+    if (ran) {
+      const now = new Date().toISOString();
+      await prisma.setting.upsert({ where: { key: "tax.lastWeeklyEstimate" }, create: { key: "tax.lastWeeklyEstimate", value: now }, update: { value: now } });
+    }
+  } catch (e) {
+    log.error("steuerschaetzung_wochenlauf_fehler", { grund: fehlerText(e) });
+  }
+}
+
 async function tick(): Promise<void> {
   await purgeExpiredCategories();
   await runDailySyncIfDue();
+  await runWeeklyTaxEstimate();
   try {
     const enabled = (await getSetting("notify.weekly")) === "true";
     if (!enabled) return;

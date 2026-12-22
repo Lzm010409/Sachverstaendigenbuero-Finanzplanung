@@ -3,6 +3,7 @@ import { getVatForecast } from "@/lib/tax";
 import { todayUTC } from "@/lib/dates";
 import { formatCents } from "@/lib/money";
 import { PageAlerts } from "@/components/page-alerts";
+import { IncomeTaxSection } from "./income-tax-section";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +17,7 @@ export default async function TaxPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-slate-900">Steuer-/USt-Vorschau</h1>
+        <h1 className="text-2xl font-bold text-slate-900">Steuern: USt-Vorschau und Ertragsteuer-Schätzung</h1>
         <p className="text-sm text-slate-500">
           Umsatzsteuer-Zahllast je {cycle === "monthly" ? "Monat" : "Quartal"} ·{" "}
           {source === "sevdesk" ? (
@@ -82,6 +83,8 @@ export default async function TaxPage() {
           ? `Basis: tatsächliche Steuerbeträge (sumTax) der Rechnungen (USt) und Belege (Vorsteuer) aus sevDesk, ausschließlich in EUR und mit MwSt > 0. ${basis === "ist" ? "Istversteuerung: Zuordnung nach Zahldatum (payDate); unbezahlte Dokumente zählen noch nicht." : "Sollversteuerung: Zuordnung nach Beleg-/Rechnungsdatum."} §13b und Sonderfälle unberücksichtigt — als Orientierung, nicht als Steuererklärung.`
           : "Kein sevDesk-Token: vereinfachte Schätzung aus den gebuchten Umsätzen (Brutto → Netto bei einheitlichem Satz). Diese Schätzung ist bereits zahlungsbasiert (Ist-nah)."}
       </p>
+
+      <IncomeTaxSection />
     </div>
   );
 }

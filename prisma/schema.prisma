@@ -122,6 +122,9 @@ model Category {
   // Umsätze zählen NICHT als Einnahme/Ausgabe (über alle Konten netto null),
   // bleiben aber im Kontostand. Steuern sind KEIN Transfer (echter Abfluss).
   isTransfer   Boolean       @default(false)
+  // Nicht gewinnwirksam (ADR-0010): echter Abfluss, mindert aber den steuerlichen
+  // Gewinn nicht (Privatentnahmen, ESt/GewSt, Tilgung). Nur für die Steuerschätzung.
+  notInProfit  Boolean       @default(false)
   createdAt    DateTime      @default(now())
   // Soft-Delete: gesetzt = gelöscht (30 Tage wiederherstellbar, danach endgültig).
   deletedAt    DateTime?
@@ -424,3 +427,62 @@ model CustomKpi {
 
   @@index([sortOrder])
 }
+
+// Ertragsteuer-Schätzung (ADR-0010) --------------------------------------
+// Angaben je Veranlagungsjahr aus dem letzten Bescheid. Beträge in Cent.
+model TaxProfile {
+  id                  String   @id @default(cuid())
+  year                Int      @unique
+  hebesatzPct         Int      @default(475)
+  otherIncome         Int      @default(0) // übrige Einkünfte (Lohn, Vermietung …)
+  deductions          Int      @default(0) // Sonderausgaben + außergewöhnliche Belastungen
+  childAllowance      Int      @default(0) // Freibeträge für Kinder gesamt
+  childBenefit        Int      @default(0) // Kindergeld im Jahr
+  withheldTax         Int      @default(0) // anrechenbare Lohnsteuer/KiSt/Soli
+  churchTaxPct        Int      @default(9)
+  splitting           Boolean  @default(true)
+  incomeTaxAdjustment Int      @default(0) // feste ESt-Zu-/Abschläge (z. B. § 32d, § 35a)
+  prepaymentIncomeTax Int      @default(0) // festgesetzte ESt-VZ inkl. Soli/KiSt
+  prepaymentTradeTax  Int      @default(0) // festgesetzte GewSt-VZ
+  profitAdjustment    Int      @default(0) // pauschale Gewinnkorrektur (Abschluss)
+  // Planposten "Nachzahlung (Schätzung)", der nach jeder Schätzung nachgeführt
+  // wird – nur nach oben, nie unter settlementFloor (positiv, Cent).
+  settlementPlannedItemId String?
+  settlementFloor     Int?
+  note                String?
+  updatedAt           DateTime @updatedAt
+}
+
+// Kumulierte Werte eines BWA-Kurzberichts (Einnahmen-Ausgaben-BWA). Cent.
+model BwaReport {
+  id          String   @id @default(cuid())
+  year        Int
+  month       Int // letzter Monat des Berichts (1–12)
+  incomeYtd   Int // Betriebseinnahmen kumuliert
+  expensesYtd Int // Betriebsausgaben kumuliert
+  resultYtd   Int // vorläufiges Ergebnis kumuliert
+  afaYtd      Int      @default(0) // Abschreibungen kumuliert
+  source      String   @default("manuell") // Dateiname oder "manuell"/"mcp"
+  createdAt   DateTime @default(now())
+
+  @@unique([year, month])
+}
+
+// Verlauf der Schätzungen (eine Zeile je Lauf und Jahr). Cent.
+model TaxEstimate {
+  id               String   @id @default(cuid())
+  year             Int
+  createdAt        DateTime @default(now())
+  trigger          String // bwa | profil | wochenbericht | manuell
+  bwaMonth         Int      @default(0)
+  profitLow        Int
+  profitHigh       Int
+  incomeTaxHigh    Int // ESt + Soli + KiSt (pessimistisch)
+  tradeTaxHigh     Int
+  settlementLow    Int
+  settlementHigh   Int
+  detail           Json
+
+  @@index([year, createdAt])
+}
+

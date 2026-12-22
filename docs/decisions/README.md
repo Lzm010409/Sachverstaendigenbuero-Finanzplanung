@@ -18,3 +18,4 @@ Format: MADR-nah, Markdown, fortlaufende Nummerierung `NNNN-titel.md`.
 | [0007](0007-mcp-lesen-und-schreiben.md) | MCP-Server mit Lese- und Schreibzugriff | Angenommen |
 | [0008](0008-szenario-planposten.md) | Szenario-Planposten (zusätzlich und ersetzend) | Angenommen |
 | [0009](0009-szenario-budgets.md) | Szenario-Budgets (Budget ab Datum ändern) | Angenommen |
+| [0010](0010-ertragsteuer-schaetzung.md) | Ertragsteuer-Schätzung aus BWA, Ist und Plan | Angenommen |

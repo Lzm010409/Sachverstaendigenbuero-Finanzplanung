@@ -34,6 +34,9 @@ const securityHeaders = [
 
 const nextConfig = {
   output: "standalone",
+  // PDF-Textauszug für BWA-Kurzberichte (ADR-0010) nicht bündeln, sondern als
+  // Node-Paket laden (pdf.js-Build mit eigenem Worker-Fallback).
+  serverExternalPackages: ["unpdf"],
   reactStrictMode: true,
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];

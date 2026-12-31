@@ -243,7 +243,8 @@ Fälligkeit, offener Rest, Mahnstufe, Quelle.
 
 **Funktionen:** Paginierung + Filter; anlegen/bearbeiten; als **bezahlt** markieren
 (auch Teilzahlung über `paidAmount`); Mahnstufe setzen. Viele Posten kommen per
-**sevDesk-Sync** (Rechnungen/Belege). Offene Posten speisen Prognose, Kalender und Forderungs-KPIs.
+**sevDesk-Sync** (Rechnungen/Belege, seitenweise geladen – sevDesk liefert höchstens
+1000 Objekte je Abruf). Offene Posten speisen Prognose, Kalender und Forderungs-KPIs.
 
 ---
 
@@ -551,7 +552,8 @@ Finanzanalysen und Planungsänderungen aus jeder Session möglich sind.
     `create/update/delete/restore_category`, `create/update_rule`,
     `set_transaction_category`, `create/update_open_item`, `create/update_scenario`,
     `set_scenario_category_factor`, `create/update_scenario_planned_item`, `update_planning_settings`;
-    Auswertung mehrerer Szenarien über einen Zeitraum: `get_scenario_comparison`.
+    Auswertung mehrerer Szenarien über einen Zeitraum: `get_scenario_comparison`
+    (vergangene Tage = Ist, künftige = Plan; Rechenweg in `src/lib/scenario-range.ts`).
   - **Leitplanken:** Löschen nur weich (Papierkorb bzw. `active=false`), kein
     endgültiges Löschen; Integrations-Zugangsdaten weder lesbar noch schreibbar;
     Überkategorien nicht bebuchbar; Beträge in EUR; jede Schreibaktion wird geloggt

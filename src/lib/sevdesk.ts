@@ -45,6 +45,30 @@ async function sevGet(path: string, token: string): Promise<RawSevObject[]> {
   return Array.isArray(data.objects) ? data.objects : [];
 }
 
+// sevDesk liefert höchstens 1000 Objekte je Abruf. Listen, die größer werden
+// können (Rechnungen, Belege, Umsätze), deshalb immer seitenweise laden – sonst
+// fehlen ältere offene Rechnungen und Steuerbeträge ohne jede Fehlermeldung.
+const PAGE_SIZE = 1000;
+const MAX_OBJECTS = 100_000;
+
+/** Lädt alle Objekte eines Endpunkts seitenweise; doppelte IDs nur einmal. */
+async function sevGetAll(path: string, token: string): Promise<RawSevObject[]> {
+  const out: RawSevObject[] = [];
+  const seen = new Set<string>();
+  const sep = path.includes("?") ? "&" : "?";
+  for (let offset = 0; offset < MAX_OBJECTS; offset += PAGE_SIZE) {
+    const objs = await sevGet(`${path}${sep}limit=${PAGE_SIZE}&offset=${offset}`, token);
+    for (const o of objs) {
+      const id = o.id != null ? String(o.id) : "";
+      if (id && seen.has(id)) continue;
+      if (id) seen.add(id);
+      out.push(o);
+    }
+    if (objs.length < PAGE_SIZE) break;
+  }
+  return out;
+}
+
 export async function fetchCheckAccounts(token: string): Promise<SevdeskAccount[]> {
   const objs = await sevGet(`/CheckAccount?limit=1000`, token);
   return objs.map((o) => ({
@@ -166,7 +190,7 @@ function firstDate(o: RawSevObject, keys: string[]): Date | null {
 
 // Rechnungen (Ausgangsrechnungen) -> offene Forderungen (nur unbezahlte).
 export async function fetchOpenInvoices(token: string): Promise<SevdeskOpenItem[]> {
-  const objs = await sevGet(`/Invoice?limit=1000&embed=contact`, token);
+  const objs = await sevGetAll(`/Invoice?embed=contact`, token);
   const out: SevdeskOpenItem[] = [];
   for (const o of objs) {
     const status = Number(o.status ?? 0);
@@ -203,7 +227,7 @@ export async function fetchOpenVouchers(
   opts?: { excludeRecurring?: boolean },
 ): Promise<SevdeskOpenItem[]> {
   const excludeRecurring = opts?.excludeRecurring ?? true;
-  const objs = await sevGet(`/Voucher?limit=1000&embed=supplier`, token);
+  const objs = await sevGetAll(`/Voucher?embed=supplier`, token);
   const out: SevdeskOpenItem[] = [];
   for (const o of objs) {
     const status = Number(o.status ?? 0);
@@ -275,7 +299,7 @@ export async function fetchVoucherClassification(
   token: string,
   sampleSize = 12,
 ): Promise<VoucherClassification> {
-  const objs = await sevGet(`/Voucher?limit=1000`, token);
+  const objs = await sevGetAll(`/Voucher`, token);
   const byCreditDebit: Record<string, number> = {};
   const byVoucherType: Record<string, number> = {};
   const byStatus: Record<string, number> = {};
@@ -342,8 +366,8 @@ function ym(dateStr: unknown): string | null {
  */
 export async function fetchVatEntries(token: string, basis: "soll" | "ist" = "soll"): Promise<VatEntries> {
   const [invoices, vouchers] = await Promise.all([
-    sevGet(`/Invoice?limit=1000`, token),
-    sevGet(`/Voucher?limit=1000`, token),
+    sevGetAll(`/Invoice`, token),
+    sevGetAll(`/Voucher`, token),
   ]);
   const outputByMonth: Record<string, number> = {};
   const inputByMonth: Record<string, number> = {};
@@ -391,18 +415,15 @@ export async function fetchTransactions(
   token: string,
   accountId: string,
 ): Promise<MappedTransaction[]> {
+  const objs = await sevGetAll(
+    `/CheckAccountTransaction?checkAccount[id]=${encodeURIComponent(accountId)}` +
+      `&checkAccount[objectName]=CheckAccount`,
+    token,
+  );
   const out: MappedTransaction[] = [];
-  const limit = 1000;
-  for (let offset = 0; offset < 100_000; offset += limit) {
-    const path =
-      `/CheckAccountTransaction?checkAccount[id]=${encodeURIComponent(accountId)}` +
-      `&checkAccount[objectName]=CheckAccount&limit=${limit}&offset=${offset}`;
-    const objs = await sevGet(path, token);
-    for (const o of objs) {
-      const m = mapTransaction(o);
-      if (m) out.push(m);
-    }
-    if (objs.length < limit) break;
+  for (const o of objs) {
+    const m = mapTransaction(o);
+    if (m) out.push(m);
   }
   return out;
 }
@@ -417,7 +438,7 @@ export async function fetchInvoiceDunningInfo(token: string): Promise<{
   allKeys: string[];
   samples: { type: string; status: string; sendType: string; values: Record<string, unknown> }[];
 }> {
-  const objs = await sevGet(`/Invoice?limit=1000`, token);
+  const objs = await sevGetAll(`/Invoice`, token);
   const byType: Record<string, number> = {};
   const dunningKeysSeen = new Set<string>();
   const samples: { type: string; status: string; sendType: string; values: Record<string, unknown> }[] = [];
@@ -455,7 +476,7 @@ export async function fetchVoucherRecurringInfo(token: string): Promise<{
   byRecurring: Record<string, number>;
   samples: { status: string; voucherType: string; values: Record<string, unknown> }[];
 }> {
-  const objs = await sevGet(`/Voucher?limit=1000`, token);
+  const objs = await sevGetAll(`/Voucher`, token);
   const recurKeysSeen = new Set<string>();
   const byRecurring: Record<string, number> = {};
   const samples: { status: string; voucherType: string; values: Record<string, unknown> }[] = [];

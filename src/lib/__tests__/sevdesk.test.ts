@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchOpenInvoices, fetchOpenVouchers, mapTransaction } from "../sevdesk";
+import {
+  fetchOpenInvoices,
+  fetchOpenVouchers,
+  fetchTransactions,
+  fetchVatEntries,
+  mapTransaction,
+} from "../sevdesk";
 import { isoDate } from "../dates";
 
 function mockSevObjects(objects: Record<string, unknown>[]) {
@@ -84,5 +90,61 @@ describe("sevDesk offene Posten", () => {
     const byId = Object.fromEntries(items.map((i) => [i.externalId, i.kind]));
     expect(byId["20"]).toBe("PAYABLE");
     expect(byId["21"]).toBe("RECEIVABLE");
+  });
+});
+
+describe("sevDesk seitenweises Laden (mehr als 1000 Objekte)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Bildet sevDesk nach: höchstens 1000 Objekte je Abruf, Fortsetzung über offset.
+  function mockSeiten(alle: Record<string, unknown>[]) {
+    const aufrufe: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      aufrufe.push(url);
+      const q = new URL(url).searchParams;
+      const limit = Math.min(1000, Number(q.get("limit") ?? 100));
+      const offset = Number(q.get("offset") ?? 0);
+      return new Response(JSON.stringify({ objects: alle.slice(offset, offset + limit) }), { status: 200 });
+    }));
+    return aufrufe;
+  }
+
+  const bezahlt = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      id: String(i + 1), status: "1000", sumGross: "100", sumTax: "19", invoiceDate: "2026-01-10", voucherDate: "2026-01-10",
+    }));
+
+  it("findet eine offene Rechnung hinter den ersten 1000 Rechnungen", async () => {
+    const aufrufe = mockSeiten([
+      ...bezahlt(1200),
+      { id: "9001", status: "200", sumGross: "500", invoiceNumber: "ALT-1", invoiceDate: "2023-05-01", timeToPay: "14" },
+    ]);
+    const items = await fetchOpenInvoices("t");
+    expect(items.map((i) => i.reference)).toEqual(["ALT-1"]);
+    expect(aufrufe).toHaveLength(2);
+    expect(aufrufe[0]).toContain("embed=contact&limit=1000&offset=0");
+  });
+
+  it("findet einen offenen Beleg hinter den ersten 1000 Belegen", async () => {
+    mockSeiten([
+      ...bezahlt(1000),
+      { id: "9002", status: "100", sumGross: "80", creditDebit: "C", voucherNumber: "B-1", voucherDate: "2026-02-01" },
+    ]);
+    expect((await fetchOpenVouchers("t")).map((i) => i.reference)).toEqual(["B-1"]);
+  });
+
+  it("zählt die Umsatzsteuer aller Seiten", async () => {
+    mockSeiten(bezahlt(1500));
+    const v = await fetchVatEntries("t");
+    expect(v.invoiceCount).toBe(1500);
+    expect(v.outputByMonth["2026-01"]).toBe(1500 * 1900);
+  });
+
+  it("zählt doppelt gelieferte Objekte nur einmal", async () => {
+    // Kommt während des Abrufs ein Umsatz hinzu, verschiebt sich die Seitengrenze.
+    const umsatz = (i: number) => ({ id: String(i), amount: "1", valueDate: "2026-01-10" });
+    const alle = Array.from({ length: 1000 }, (_, i) => umsatz(i + 1));
+    mockSeiten([...alle, umsatz(1000), umsatz(1001)]);
+    expect(await fetchTransactions("t", "1")).toHaveLength(1001);
   });
 });

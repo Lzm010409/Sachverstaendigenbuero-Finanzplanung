@@ -20,6 +20,7 @@ import { getBudgetStatus, getCashflowMatrix, getCategoryBreakdown } from "./anal
 import { getPlanVsActual } from "./queries";
 import { isValidTree } from "./rule-expr";
 import { startOfDayUTC } from "./dates";
+import { summarizeScenarioRange } from "./scenario-range";
 import {
   agentBudgets, agentForecast, agentKpis, agentOpenItemsAging, agentSummary, agentTax,
 } from "./agent";
@@ -363,22 +364,23 @@ const READ_DATA: McpTool[] = [
   }),
   tool({
     name: "get_scenario_comparison",
-    description: "Vergleicht Basis und Szenarien für einen künftigen Zeitraum: Ein-/Auszahlungen und Ergebnis im Zeitraum, Liquidität zu Beginn/Ende, Tiefpunkt (Datum, Stand) und Tage unter der Mindestliquidität. Ohne scenarioIds alle Szenarien. EUR.",
+    description: "Vergleicht Basis und Szenarien für einen Zeitraum, der heute oder später endet (vergangene Tage = Ist, künftige = Plan): Ein-/Auszahlungen und Ergebnis im Zeitraum, Liquidität zu Beginn/Ende, Tiefpunkt (Datum, Stand) und Tage unter der Mindestliquidität. Ohne scenarioIds alle Szenarien. EUR.",
     inputSchema: {
       type: "object", additionalProperties: false, required: ["from", "to"],
       properties: {
-        from: S.date("Beginn (frühestens morgen)"), to: S.date("Ende (inklusive, max. 3 Jahre voraus)"),
+        from: S.date("Beginn (höchstens 2 Jahre zurück)"), to: S.date("Ende (inklusive, frühestens morgen, max. 3 Jahre voraus)"),
         scenarioIds: { type: "array", items: { type: "string" }, description: "optional: nur diese Szenarien" },
       },
     },
     args: z.object({ from: isoDate, to: isoDate, scenarioIds: z.array(id).max(20).optional() }).strict(),
     run: async (a) => {
-      const { getForecast } = await import("./queries");
+      const { getForecast, getTotalBalanceCents, getTransferCategoryIds, INCLUDED_ACCOUNT } = await import("./queries");
       const today = startOfDayUTC(new Date());
       const from = toDate(a.from);
       const to = toDate(a.to);
-      if (from.getTime() <= today.getTime()) throw new ToolError("from muss in der Zukunft liegen.");
       if (to.getTime() < from.getTime()) throw new ToolError("to liegt vor from.");
+      if (to.getTime() <= today.getTime()) throw new ToolError("to muss in der Zukunft liegen.");
+      if (today.getTime() - from.getTime() > 731 * 86_400_000) throw new ToolError("from darf höchstens 2 Jahre zurückliegen.");
       const horizon = Math.round((to.getTime() - today.getTime()) / 86_400_000);
       if (horizon > 1100) throw new ToolError("Höchstens rund 3 Jahre voraus.");
       const scenarios = await prisma.scenario.findMany({
@@ -387,22 +389,32 @@ const READ_DATA: McpTool[] = [
         orderBy: { name: "asc" },
       });
       const settings = await getPlanningSettings();
-      const fromISO = a.from;
+      const [currentBalance, transferIds, bookings] = await Promise.all([
+        getTotalBalanceCents(),
+        getTransferCategoryIds(),
+        from.getTime() > today.getTime()
+          ? []
+          : prisma.transaction.findMany({
+              where: { bookingDate: { gte: from, lte: today }, account: INCLUDED_ACCOUNT },
+              select: { bookingDate: true, amount: true, categoryId: true },
+            }),
+      ]);
+      const actuals = bookings.map((b) => ({
+        date: b.bookingDate.toISOString().slice(0, 10),
+        amount: b.amount,
+        isTransfer: b.categoryId != null && transferIds.has(b.categoryId),
+      }));
       const evaluate = async (scenarioId: string | undefined, name: string) => {
         const fc = await getForecast(horizon, scenarioId);
-        const inRange = fc.points.filter((p) => p.date >= fromISO && p.date <= a.to);
-        const before = fc.points.filter((p) => p.date < fromISO);
-        const start = before.length ? before[before.length - 1].balance : fc.points[0].balance;
-        const zufluss = inRange.reduce((s, p) => s + p.inflow, 0);
-        const abfluss = inRange.reduce((s, p) => s + p.outflow, 0);
-        const low = fc.points.reduce((m, p) => (p.balance < m.balance ? p : m), fc.points[0]);
-        const unter = settings.minLiquidityCents > 0 ? fc.points.filter((p) => p.balance < settings.minLiquidityCents).length : 0;
+        const r = summarizeScenarioRange({
+          from: a.from, to: a.to, points: fc.points, currentBalance, actuals, minLiquidity: settings.minLiquidityCents,
+        });
         return {
           szenarioId: scenarioId ?? null, name,
-          einzahlungen: e(zufluss), auszahlungen: e(abfluss), ergebnis: e(zufluss - abfluss),
-          liquiditaetBeginn: e(start), liquiditaetEnde: e(inRange.length ? inRange[inRange.length - 1].balance : start),
-          tiefpunkt: { datum: low.date, liquiditaet: e(low.balance) },
-          tageUnterMindestliquiditaet: unter,
+          einzahlungen: e(r.inflow), auszahlungen: e(r.outflow), ergebnis: e(r.inflow - r.outflow),
+          liquiditaetBeginn: e(r.startBalance), liquiditaetEnde: e(r.endBalance),
+          tiefpunkt: { datum: r.lowest.date, liquiditaet: e(r.lowest.balance) },
+          tageUnterMindestliquiditaet: r.daysBelowMin,
         };
       };
       const results = [await evaluate(undefined, "Basis")];

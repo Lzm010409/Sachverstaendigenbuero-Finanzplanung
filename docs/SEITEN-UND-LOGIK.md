@@ -75,8 +75,10 @@ Reine Funktion, testbar, ohne DB-Zugriff. Sie erzeugt eine **tägliche** Saldo-K
    - alle aktiven **Planposten** (im jeweiligen Rhythmus/Intervall),
    - **offene Posten** (`scheduleOpenItems`): nur der offene Restbetrag;
      nicht fällig → am Fälligkeitsdatum; **Forderung 1–90 Tage überfällig → heute +
-     Ø Zahlungsverzug** (aus bezahlten Forderungen der letzten 12 Monate, 0–60 Tage,
-     Standard 14); **Forderung > 90 Tage überfällig → nicht eingeplant** (nur als
+     erwartete Restdauer je nach eigenem Alter** (`expectedRemainingDays`: Median des Verzugs der
+     Rechnungen, die nach ebenso vielen Tagen auch noch offen waren, minus verstrichene Tage; Historie
+     = bezahlte Forderungen der letzten 12 Monate mit Zahldatum aus sevDesk; unter 10 Werten 14 Tage,
+     bei weniger als 3 späteren Zahlern 60 Tage; ADR-0011); **Forderung > 90 Tage überfällig → nicht eingeplant** (nur als
      Risiko angezeigt); überfällige Verbindlichkeit → heute (vorsichtig),
    - **Restbudgets** (siehe oben).
 3. **Szenario** (optional): Szenario-Planposten (zusätzlich oder einen Basis-Planposten
@@ -429,7 +431,8 @@ quartalsweise, ~365 T → jährlich. Vorschlagsbetrag = Median.
 
 ## Steuern (`/tax`)
 
-**Was sie zeigt:** **USt-Zahllast je Voranmeldungszeitraum** (Fälligkeit = 10. des Folgemonats).
+**Was sie zeigt:** **USt-Zahllast je Voranmeldungszeitraum** (Fälligkeit = 10. des Folgemonats,
+mit Dauerfristverlängerung einen Monat später; Einstellung `tax.vatExtension`) und die **Steuerrücklage**.
 
 **Rechenlogik (`getVatForecast`)**
 - **Bevorzugt echte sevDesk-Steuerbeträge** (nur Belege/Rechnungen in EUR mit MwSt > 0):
@@ -437,6 +440,14 @@ quartalsweise, ~365 T → jährlich. Vorschlagsbetrag = Median.
 - **Ohne Token:** Schätzung aus den gebuchten Umsätzen bei einheitlichem Satz –
   Netto = `Brutto / (1 + Satz)`, USt = Brutto − Netto.
 - **Zahllast** = `USt auf Erlöse − Vorsteuer` (positiv = zahlen). Zyklus standardmäßig monatlich.
+- Abgelaufene, noch nicht fällige Zeiträume sind immer enthalten, auch wenn weniger Rückblick angefragt ist.
+
+**Steuerrücklage (ADR-0011, `src/lib/tax-reserve.ts`, MCP `get_tax_reserve`)**
+- Summe aus: erwarteter Abschlusszahlung je abgelaufenem Jahr (nicht „erledigt“), laufendem Jahr anteilig nach
+  abgelaufenen Monaten und Zahllast abgelaufener USt-Zeiträume bis einschließlich Fälligkeitstag.
+- **Kontostand nach Rücklage** = Liquidität − Rücklage, günstig und pessimistisch. Erwartete Erstattungen und die
+  USt-Sondervorauszahlung mindern die Rücklage nicht; festgesetzte Vorauszahlungen gelten als bezahlt.
+- Nur Anzeige, kein Abfluss in der Prognose: dort stehen die Zahlungen als Planposten.
 
 **Ertragsteuer-Schätzung (ADR-0010, `src/lib/tax-estimate.ts`, `src/lib/income-tax.ts`)**
 - Je Jahr mit **Steuerprofil** (Angaben aus dem letzten Bescheid, MCP `set_tax_profile`): erwartete
@@ -445,8 +456,9 @@ quartalsweise, ~365 T → jährlich. Vorschlagsbetrag = Median.
 - **Gewinn** = Ergebnis des letzten **BWA-Kurzberichts** (PDF-Upload auf der Seite oder MCP `set_bwa_report`)
   + gewinnwirksamer Saldo der Monate danach aus der Monatsmatrix (Vergangenheit Ist, Zukunft Plan, Basis ohne
   Szenario; Kategorien mit „nicht gewinnwirksam“ ausgenommen) − restliche AfA (AfA-Durchschnitt der BWA)
-  + Korrektur laut Profil. **Pessimistisch** zusätzlich + die bis zum BWA-Monat gezahlte Gewerbesteuer, weil die
-  BWA sie als Ausgabe bucht, steuerlich aber nicht abziehbar ist.
+  + Korrektur laut Profil + die bis zum BWA-Monat gezahlte Gewerbesteuer, weil die BWA sie als Ausgabe bucht,
+  steuerlich aber nicht abziehbar ist (in beiden Varianten). **Günstig** zusätzlich − erwartete Abschlussbuchungen
+  laut Profil (`expectedClosing`); ohne diese Angabe sind beide Varianten gleich.
 - **Steuer:** § 32a-Tarif (2024–2026; spätere Jahre mit dem letzten Tarif, Hinweis), Splitting,
   Günstigerprüfung Kinderfreibetrag/Kindergeld, § 35 (4 × Messbetrag, max. GewSt bzw. ESt), Soli mit
   Freigrenze/Milderungszone, KiSt ohne § 35; GewSt: Gewinn auf 100 € abgerundet − 24.500 € × 3,5 % × Hebesatz.
@@ -511,7 +523,8 @@ paginiert und durchsuchbar. Dienen u. a. der Zuordnung/Anzeige bei Posten.
 
 **Was sie zeigt/kann:** Integrations-Zugangsdaten und Planungs-Parameter.
 - **Integrationen:** sevDesk (Token/Domain) für Rechnungen/Belege/Umsätze, Pipedrive für Kontakte.
-- **Planung:** **Mindestliquiditäts-Schwelle** (Basis für Warnungen), USt-Einstellungen,
+- **Planung:** **Mindestliquiditäts-Schwelle** (Basis für Warnungen), USt-Einstellungen
+  (Satz, Rhythmus, Besteuerungsart, Dauerfristverlängerung),
   Sync-Optionen (täglicher Abgleich an/aus, Stunde).
 - Zugangsdaten liegen im `Setting`-Schlüssel-Wert-Speicher bzw. in Umgebungsvariablen.
 

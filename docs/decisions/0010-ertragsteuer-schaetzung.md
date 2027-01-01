@@ -1,7 +1,7 @@
 # ADR-0010: Ertragsteuer-Schätzung aus BWA, Ist und Plan
 
 ## Status
-Angenommen
+Angenommen; Spanne günstig/pessimistisch ersetzt durch [0011](0011-steuerruecklage-und-zahlungseingaenge.md)
 
 ## Datum
 2026-12-22

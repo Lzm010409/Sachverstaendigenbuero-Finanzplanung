@@ -33,7 +33,7 @@ export async function IncomeTaxSection() {
         <div>
           <h2 className="text-xl font-bold text-slate-900">Ertragsteuer-Schätzung</h2>
           <p className="text-sm text-slate-500">
-            Erwartete Abschlusszahlung je Jahr: Gewinn laut letztem BWA-Kurzbericht, danach Ist-Umsätze und Plan,
+            Erwartete Abschlusszahlung je Jahr: Gewinn laut BWA des Steuerberaters, nur für Monate ohne BWA vorläufig aus Ist-Umsätzen und Plan,
             daraus ESt/Soli/KiSt und GewSt abzüglich der festgesetzten Vorauszahlungen. Plus = Nachzahlung.
           </p>
         </div>
@@ -102,7 +102,13 @@ export async function IncomeTaxSection() {
                   <ul className="mt-1 space-y-0.5">
                     <li>BWA-Ergebnis bis {e.bwaMonth > 0 ? MONATE[e.bwaMonth] : "–"}: {formatCents(e.profit.bwaResultYtd)}</li>
                     <li>+ in der BWA gebuchte Gewerbesteuer (steuerlich nicht abziehbar): {formatCents(e.profit.tradeTaxBookedYtd)}</li>
-                    <li>+ Monate danach (Ist und Plan, ohne nicht gewinnwirksame Kategorien): {formatCents(e.profit.monthsAfterBwa)}</li>
+                    <li>+ Monate ohne BWA (Ist und Plan, ohne nicht gewinnwirksame Kategorien): {formatCents(e.profit.monthsAfterBwa)}</li>
+                    {e.profit.calibration && (
+                      <li>
+                        + Angleichung an die BWA: {formatCents(e.profit.calibration.deviation)} je Monat; pessimistisch mindestens{" "}
+                        {formatCents(e.profit.calibration.average)} Gewinn je Monat
+                      </li>
+                    )}
                     <li>− restliche Abschreibungen: {formatCents(e.profit.afaRest)}</li>
                     {e.profit.adjustment !== 0 && <li>+ Korrektur laut Profil: {formatCents(e.profit.adjustment)}</li>}
                     {e.profit.expectedClosing !== 0 && <li>Nur günstig: erwartete Abschlussbuchungen laut Profil: {formatCents(e.profit.expectedClosing)}</li>}

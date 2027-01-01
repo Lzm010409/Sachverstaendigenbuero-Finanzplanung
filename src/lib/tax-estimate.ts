@@ -3,7 +3,7 @@
 // speichert den Verlauf und führt optional den Planposten "Nachzahlung" nach.
 import { prisma } from "./db";
 import { getCashflowMatrix } from "./analytics";
-import { computeTaxes, projectProfit, settlementPlanAmount, type TaxProfileInput, type TaxResult } from "./income-tax";
+import { calibrateToBwa, computeTaxes, projectProfit, type BwaCalibration, settlementPlanAmount, type TaxProfileInput, type TaxResult } from "./income-tax";
 import { todayUTC } from "./dates";
 import { formatCents } from "./money";
 import { log } from "./logger";
@@ -18,7 +18,7 @@ export interface YearEstimate {
   bwaMonth: number;
   bwaSource: string | null;
   tariffYear: number;
-  profit: { low: number; high: number; bwaResultYtd: number; tradeTaxBookedYtd: number; monthsAfterBwa: number; afaRest: number; adjustment: number; expectedClosing: number };
+  profit: { low: number; high: number; bwaResultYtd: number; tradeTaxBookedYtd: number; monthsAfterBwa: number; afaRest: number; adjustment: number; expectedClosing: number; calibration: BwaCalibration | null };
   low: TaxResult;
   high: TaxResult;
   /** Hinweise zur Güte (fehlender Tarif, keine BWA …). */
@@ -65,6 +65,26 @@ async function monthlyProfitRelevant(year: number): Promise<number[]> {
   return sums;
 }
 
+/** Ab so vielen BWA-Monaten reicht das eigene Jahr als Vergleich, davor zählt das Vorjahr mit. */
+const MIN_OWN_MONTHS = 6;
+
+/** Wie weit lag die BWA zuletzt über den Buchungen? Jahre mit Lücken in den Buchungen zählen nicht. */
+async function loadCalibration(year: number, ownMonths: number[]): Promise<BwaCalibration | null> {
+  const period = async (y: number, months: number[] | null) => {
+    const report = await prisma.bwaReport.findFirst({ where: { year: y }, orderBy: { month: "desc" } });
+    if (!report) return null;
+    const booked = (months ?? (await monthlyProfitRelevant(y))).slice(0, report.month);
+    if (booked.some((v) => v === 0)) return null;
+    return {
+      months: report.month, resultYtd: report.resultYtd, afaYtd: report.afaYtd,
+      tradeTaxBooked: Math.max(0, await tradeTaxPaid(y, report.month)), bookings: booked.reduce((s, v) => s + v, 0),
+    };
+  };
+  const own = await period(year, ownMonths);
+  const previous = own && own.months >= MIN_OWN_MONTHS ? null : await period(year - 1, null);
+  return calibrateToBwa([own, previous].filter((p) => p !== null));
+}
+
 /** Schätzung für ein Jahr (ohne zu speichern). null = kein Steuerprofil. */
 export async function estimateYear(year: number): Promise<YearEstimate | null> {
   const profile = await prisma.taxProfile.findUnique({ where: { year } });
@@ -85,7 +105,10 @@ export async function estimateYear(year: number): Promise<YearEstimate | null> {
   const monthsAfterBwa = months.slice(bwaMonth);
   const tradeTaxBookedYtd = await tradeTaxPaid(year, bwaMonth);
 
+  const calibration = bwaMonth < 12 ? await loadCalibration(year, months) : null;
+
   const proj = projectProfit({
+    calibration,
     bwaMonth,
     bwaResultYtd: bwa?.resultYtd ?? 0,
     afaYtd: bwa?.afaYtd ?? 0,
@@ -99,7 +122,12 @@ export async function estimateYear(year: number): Promise<YearEstimate | null> {
   const low = computeTaxes(proj.low, input);
   const high = computeTaxes(proj.high, input);
   if (high.tariffYear !== year) notes.push(`Tarif ${year} noch nicht hinterlegt – gerechnet mit dem Tarif ${high.tariffYear}.`);
-  if (bwaMonth < 12) notes.push("Restliche Monate aus Ist-Umsätzen und Plan (Basis, ohne Szenario); Sonderabschreibungen nicht berücksichtigt.");
+  if (bwaMonth < 12) {
+    notes.push(calibration
+      ? `Monate ohne BWA vorläufig aus Ist-Umsätzen und Plan, je Monat ${formatCents(calibration.deviation)} angeglichen (übliche Abweichung zur BWA). Pessimistisch mindestens der BWA-Durchschnitt von ${formatCents(calibration.average)}.`
+      : "Monate ohne BWA vorläufig aus Ist-Umsätzen und Plan (Basis, ohne Szenario).");
+    notes.push("Sonderabschreibungen nicht berücksichtigt.");
+  }
 
   return {
     year,
@@ -110,7 +138,7 @@ export async function estimateYear(year: number): Promise<YearEstimate | null> {
     profit: {
       low: proj.low, high: proj.high, bwaResultYtd: bwa?.resultYtd ?? 0, tradeTaxBookedYtd,
       monthsAfterBwa: monthsAfterBwa.reduce((s, v) => s + v, 0), afaRest: proj.afaRest, adjustment: profile.profitAdjustment,
-      expectedClosing: Math.min(0, profile.expectedClosing),
+      expectedClosing: Math.min(0, profile.expectedClosing), calibration,
     },
     low,
     high,

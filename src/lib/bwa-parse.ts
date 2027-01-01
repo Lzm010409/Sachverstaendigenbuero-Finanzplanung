@@ -1,5 +1,6 @@
 // Liest den DATEV-Kurzbericht "Einnahmen-Ausgaben-BWA" (Text aus dem PDF) aus
-// (ADR-0010). Verwendet werden nur die kumulierten Werte (zweite Zahlenspalte).
+// (ADR-0010). Gerechnet wird mit den kumulierten Werten (zweite Zahlenspalte); alle
+// Zeilen werden zusätzlich aufbewahrt, damit man sie mit dem PDF vergleichen kann.
 // Reine Funktion – das PDF-Auslesen passiert in bwa-import.ts.
 
 export interface BwaValues {
@@ -12,7 +13,14 @@ export interface BwaValues {
   afaYtd: number;
 }
 
-export type BwaParseResult = { ok: true; value: BwaValues } | { ok: false; error: string };
+/** Zeile des Berichts mit Monats- und aufgelaufenem Wert (Cent). */
+export interface BwaRow {
+  label: string;
+  month: number;
+  ytd: number;
+}
+
+export type BwaParseResult = { ok: true; value: BwaValues & { rows: BwaRow[] } } | { ok: false; error: string };
 
 const MONTHS: Record<string, number> = {
   jan: 1, feb: 2, mrz: 3, mär: 3, apr: 4, mai: 5, jun: 6, jul: 7, aug: 8, sep: 9, okt: 10, nov: 11, dez: 12,
@@ -28,11 +36,26 @@ function toCents(s: string): number {
   return negative ? -value : value;
 }
 
-/** Zweite Zahl (kumuliert) hinter einer Zeilenbeschriftung. */
-function cumulative(text: string, label: string): number | null {
-  const re = new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&")}\\s+${NUM}\\s+${NUM}\\s*$`, "m");
-  const m = text.match(re);
-  return m ? toCents(m[2]) : null;
+const INCOME = "Betriebseinnahmen";
+const EXPENSES = "Betriebsausgaben";
+const RESULT = "Ergebnis der Einnahmen-Ausgaben-BWA";
+
+/** Alle Zeilen „Beschriftung Monatswert kumuliert“ bis zum Ergebnis, in der Reihenfolge des Berichts. */
+function readRows(text: string): BwaRow[] {
+  const rows: BwaRow[] = [];
+  for (const m of text.matchAll(new RegExp(`^(\\S.*?)\\s+${NUM}\\s+${NUM}\\s*$`, "gm"))) {
+    rows.push({ label: m[1], month: toCents(m[2]), ytd: toCents(m[3]) });
+    if (m[1] === RESULT) break;
+  }
+  return rows;
+}
+
+/** Ergeben die Einzelzeilen die Summenzeile? Zeilen mit „- “ werden abgezogen. */
+function sumsUp(rows: BwaRow[], from: number, totalIndex: number): boolean {
+  const parts = rows.slice(from, totalIndex);
+  const sum = (k: "month" | "ytd") => parts.reduce((s, r) => s + (r.label.startsWith("- ") ? -r[k] : r[k]), 0);
+  const total = rows[totalIndex];
+  return Math.abs(sum("month") - total.month) <= 2 && Math.abs(sum("ytd") - total.ytd) <= 2;
 }
 
 export function parseBwaText(text: string): BwaParseResult {
@@ -47,15 +70,19 @@ export function parseBwaText(text: string): BwaParseResult {
   const year = Number(period[2]);
   if (!month) return { ok: false, error: `Monat „${period[1]}“ nicht erkannt.` };
 
-  const incomeYtd = cumulative(text, "Betriebseinnahmen");
-  const expensesYtd = cumulative(text, "Betriebsausgaben");
-  const resultYtd = cumulative(text, "Ergebnis der Einnahmen-Ausgaben-BWA");
-  const afaYtd = cumulative(text, "Abschreibungen");
-  if (incomeYtd === null || expensesYtd === null || resultYtd === null) {
+  const rows = readRows(text);
+  const index = (label: string) => rows.findIndex((r) => r.label === label);
+  const [iIncome, iExpenses, iResult] = [index(INCOME), index(EXPENSES), index(RESULT)];
+  if (iIncome < 0 || iExpenses < iIncome || iResult < iExpenses) {
     return { ok: false, error: "Betriebseinnahmen, Betriebsausgaben oder Ergebnis nicht gefunden. Bitte die Werte von Hand eintragen." };
   }
+  const [incomeYtd, expensesYtd, resultYtd] = [rows[iIncome].ytd, rows[iExpenses].ytd, rows[iResult].ytd];
+  const afaYtd = rows.find((r) => r.label === "Abschreibungen")?.ytd ?? 0;
   if (Math.abs(incomeYtd - expensesYtd - resultYtd) > 2) {
     return { ok: false, error: "Einnahmen, Ausgaben und Ergebnis passen nicht zusammen – bitte die Werte prüfen und von Hand eintragen." };
   }
-  return { ok: true, value: { year, month, incomeYtd, expensesYtd, resultYtd, afaYtd: afaYtd ?? 0 } };
+  if (!sumsUp(rows, 0, iIncome) || !sumsUp(rows, iIncome + 1, iExpenses)) {
+    return { ok: false, error: "Die Einzelzeilen der BWA ergeben nicht die Summen – bitte die Werte prüfen und von Hand eintragen." };
+  }
+  return { ok: true, value: { year, month, incomeYtd, expensesYtd, resultYtd, afaYtd, rows } };
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  calibrateToBwa,
   computeTaxes,
   incomeTaxTariff,
   projectProfit,
@@ -114,6 +115,12 @@ describe("projectProfit", () => {
     const r = projectProfit({ ...basis, expectedClosing: 5_000_00 });
     expect(r.low).toBe(r.high);
   });
+  it("Monate ohne BWA: Buchungen plus übliche Abweichung zur BWA, pessimistisch mindestens der BWA-Durchschnitt", () => {
+    const r = projectProfit({ ...basis, calibration: { deviation: 3_000_00, average: 15_000_00 } });
+    // AfA je Monat 2.000 €; günstig 10.000+3.000 und 12.000+3.000, pessimistisch mindestens 15.000+2.000 vor AfA
+    expect(r.low).toBe(steuerlich + 6_000_00);
+    expect(r.high).toBe(steuerlich - 22_000_00 + 2 * 17_000_00);
+  });
   it("ohne BWA zählt nur die Monatsprojektion; AfA aus der Vorgabe je Monat", () => {
     const r = projectProfit({
       bwaMonth: 0,
@@ -128,6 +135,21 @@ describe("projectProfit", () => {
     expect(r.low).toBe(12 * 15_000_00 - 12 * 2_000_00);
     expect(r.high).toBe(r.low);
   });
+});
+
+describe("calibrateToBwa", () => {
+  it("vergleicht BWA (Gewerbesteuer zurückgerechnet) mit den Buchungen derselben Monate", () => {
+    const k = calibrateToBwa([{ months: 10, resultYtd: 200_000_00, tradeTaxBooked: 30_000_00, afaYtd: 20_000_00, bookings: 210_000_00 }]);
+    expect(k).toEqual({ average: 23_000_00, deviation: 4_000_00 });
+  });
+  it("fasst Vorjahr und laufendes Jahr nach Monaten gewichtet zusammen", () => {
+    const k = calibrateToBwa([
+      { months: 2, resultYtd: 20_000_00, tradeTaxBooked: 0, afaYtd: 0, bookings: 20_000_00 },
+      { months: 10, resultYtd: 220_000_00, tradeTaxBooked: 0, afaYtd: 0, bookings: 196_000_00 },
+    ]);
+    expect(k).toEqual({ average: 20_000_00, deviation: 2_000_00 });
+  });
+  it("ohne BWA keine Angleichung", () => expect(calibrateToBwa([])).toBeNull());
 });
 
 describe("settlementPlanAmount", () => {

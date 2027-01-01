@@ -465,6 +465,13 @@ model BwaReport {
   resultYtd   Int // vorläufiges Ergebnis kumuliert
   afaYtd      Int      @default(0) // Abschreibungen kumuliert
   source      String   @default("manuell") // Dateiname oder "manuell"/"mcp"
+  rows        Json? // alle ausgelesenen Zeilen [{label, month, ytd}] zum Vergleich mit dem PDF
+  // Umsatzsteuer-Voranmeldung desselben Monats (ADR-0012); null = nicht vorhanden.
+  vatOutput             Int? // Umsatzsteuer gesamt
+  vatInput              Int? // Vorsteuer gesamt
+  vatPrepaymentDeducted Int  @default(0) // abgezogene Sondervorauszahlung (Kz 39)
+  vatPayable            Int? // Zahlbetrag (Kz 83), negativ = Erstattung
+  vatNextPrepayment     Int? // Sondervorauszahlung fürs Folgejahr (Kz 38, Dezember)
   createdAt   DateTime @default(now())
 
   @@unique([year, month])

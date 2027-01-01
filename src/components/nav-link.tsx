@@ -3,20 +3,24 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import clsx from "clsx";
+import { isNavItemActive } from "@/lib/navigation";
 
 export function NavLink({
   href,
   label,
   icon,
+  match,
   compact = false,
 }: {
   href: string;
   label: string;
   icon: string;
+  /** Weitere Routen (Reiter), bei denen der Punkt aktiv ist. */
+  match?: string[];
   compact?: boolean;
 }) {
   const pathname = usePathname();
-  const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
+  const active = isNavItemActive({ href, match }, pathname);
   return (
     <Link
       href={href}

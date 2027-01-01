@@ -34,3 +34,10 @@ export function isoDate(d: Date): string {
 export function sameOrBefore(a: Date, b: Date): boolean {
   return startOfDayUTC(a).getTime() <= startOfDayUTC(b).getTime();
 }
+
+/** Kalenderwoche nach ISO 8601: Die Woche gehört zu dem Jahr, in dem ihr Donnerstag liegt. */
+export function isoWeek(d: Date): number {
+  const thursday = addDays(startOfDayUTC(d), 3 - ((d.getUTCDay() + 6) % 7));
+  const yearStart = Date.UTC(thursday.getUTCFullYear(), 0, 1);
+  return 1 + Math.floor((thursday.getTime() - yearStart) / (7 * 86_400_000));
+}

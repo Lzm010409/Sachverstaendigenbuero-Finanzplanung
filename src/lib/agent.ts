@@ -96,7 +96,14 @@ export async function agentTax() {
       zahllast: e(p.vatPayable),
       geschaetzt: p.isEstimate,
       bezahlt: p.paid,
+      bezahltAm: p.paidOn?.toISOString().slice(0, 10) ?? null,
+      herkunft: p.basis,
+      abgezogeneSondervorauszahlung: e(p.prepaymentDeducted),
     })),
+    sondervorauszahlung: vat.prepayment && {
+      jahr: vat.prepayment.year, betrag: e(vat.prepayment.amount), faellig: vat.prepayment.dueDate.toISOString().slice(0, 10),
+      herkunft: vat.prepayment.source, bezahlt: vat.prepayment.paid,
+    },
   };
 }
 

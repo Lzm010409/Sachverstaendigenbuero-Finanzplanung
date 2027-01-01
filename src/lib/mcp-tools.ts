@@ -897,7 +897,7 @@ const WRITE: McpTool[] = [
   // --- Ertragsteuer-Schätzung (ADR-0010)
   tool({
     name: "get_tax_estimate",
-    description: "Schätzung der ESt-/GewSt-Abschlusszahlung je Jahr mit Steuerprofil: Gewinn-Hochrechnung (BWA-Kurzbericht + Ist/Plan der Folgemonate − restliche AfA), Steuern, festgesetzte Vorauszahlungen, Abschlusszahlung vorsichtig/pessimistisch (in der BWA gebuchte GewSt ist in beiden zurückgerechnet; vorsichtig = zusätzlich mit erwarteten Abschlussbuchungen laut Profil, also der günstigere Fall), BWA-Stand und Verlauf. Planungswert, keine Steuerberatung. EUR.",
+    description: "Schätzung der ESt-/GewSt-Abschlusszahlung je Jahr mit Steuerprofil: Gewinn laut BWA des Steuerberaters (führend); Monate ohne BWA vorläufig aus Ist/Plan, an die BWA angeglichen, pessimistisch mindestens BWA-Durchschnitt, Steuern, festgesetzte Vorauszahlungen, Abschlusszahlung vorsichtig/pessimistisch (in der BWA gebuchte GewSt ist in beiden zurückgerechnet; vorsichtig = zusätzlich mit erwarteten Abschlussbuchungen laut Profil, also der günstigere Fall), BWA-Stand und Verlauf. Planungswert, keine Steuerberatung. EUR.",
     inputSchema: schema({ year: S.int("nur dieses Jahr (optional)", 2020, 2100) }),
     args: z.object({ year: z.number().int().min(2020).max(2100).optional() }).strict(),
     run: async ({ year }) => {
@@ -916,18 +916,18 @@ const WRITE: McpTool[] = [
           gewinn: {
             vorsichtig: e(x.profit.low), pessimistisch: e(x.profit.high), bwaErgebnis: e(x.profit.bwaResultYtd),
             gewstAusBwaZurueckgerechnet: e(x.profit.tradeTaxBookedYtd), folgemonateIstPlan: e(x.profit.monthsAfterBwa),
-            restlicheAfa: e(x.profit.afaRest), korrektur: e(x.profit.adjustment), erwarteteAbschlussbuchungen: e(x.profit.expectedClosing),
+            restlicheAfa: e(x.profit.afaRest), angleichungJeMonat: x.profit.calibration ? e(x.profit.calibration.deviation) : null, bwaDurchschnittJeMonat: x.profit.calibration ? e(x.profit.calibration.average) : null, korrektur: e(x.profit.adjustment), erwarteteAbschlussbuchungen: e(x.profit.expectedClosing),
           },
           vorsichtig: tax(x.low), pessimistisch: tax(x.high), hinweise: x.notes,
         })),
-        bwaBerichte: bwas.map((b) => ({ jahr: b.year, monat: b.month, ergebnisKum: e(b.resultYtd), einnahmenKum: e(b.incomeYtd), afaKum: e(b.afaYtd), quelle: b.source })),
+        bwaBerichte: bwas.map((b) => ({ jahr: b.year, monat: b.month, ergebnisKum: e(b.resultYtd), einnahmenKum: e(b.incomeYtd), ausgabenKum: e(b.expensesYtd), afaKum: e(b.afaYtd), ustVoranmeldung: b.vatPayable === null ? null : e(b.vatPayable), sondervorauszahlungFolgejahr: b.vatNextPrepayment === null ? null : e(b.vatNextPrepayment), quelle: b.source })),
         verlauf: history.map((h) => ({ jahr: h.year, am: d(h.createdAt), anlass: h.trigger, bwaBisMonat: h.bwaMonth, abschlussVorsichtig: e(h.settlementLow), abschlussPessimistisch: e(h.settlementHigh), gewinnPessimistisch: e(h.profitHigh) })),
       };
     },
   }),
   tool({
     name: "get_tax_reserve",
-    description: "Steuerrücklage: noch nicht bezahlte Steuern abgelaufener Zeiträume (ESt/GewSt je Jahr, laufendes Jahr anteilig, USt) gegen den heutigen Kontostand – günstig und pessimistisch. Planungswert, keine Steuerberatung. EUR.",
+    description: "Steuerrücklage: noch nicht bezahlte Steuern abgelaufener Zeiträume (ESt/GewSt je Jahr, laufendes Jahr anteilig, USt laut Voranmeldung, Sondervorauszahlung) gegen den heutigen Kontostand – günstig und pessimistisch. Planungswert, keine Steuerberatung. EUR.",
     run: async () => {
       const { getTaxReserve, TAX_RESERVE_NOTES } = await import("./tax-reserve-data");
       const r = await getTaxReserve();
@@ -993,17 +993,18 @@ const WRITE: McpTool[] = [
       year: S.int("Jahr", 2020, 2100), month: S.int("letzter Monat des Berichts", 1, 12),
       incomeYtdEur: S.eur("Betriebseinnahmen kumuliert"), expensesYtdEur: S.eur("Betriebsausgaben kumuliert"),
       resultYtdEur: S.eur("vorläufiges Ergebnis kumuliert"), afaYtdEur: S.eur("Abschreibungen kumuliert"),
+      vatPayableEur: S.eur("Zahlbetrag der Umsatzsteuer-Voranmeldung dieses Monats (Kennziffer 83), negativ = Erstattung"),
     }, ["year", "month", "incomeYtdEur", "expensesYtdEur", "resultYtdEur"]),
     args: z.object({
       year: z.number().int().min(2020).max(2100), month: z.number().int().min(1).max(12),
-      incomeYtdEur: eur, expensesYtdEur: eur, resultYtdEur: eur, afaYtdEur: posEur.optional(),
+      incomeYtdEur: eur, expensesYtdEur: eur, resultYtdEur: eur, afaYtdEur: posEur.optional(), vatPayableEur: eur.optional(),
     }).strict(),
     run: async (a) => {
       const { saveBwa, validateBwa } = await import("./bwa-import");
       const v = { year: a.year, month: a.month, incomeYtd: eurToCents(a.incomeYtdEur), expensesYtd: eurToCents(a.expensesYtdEur), resultYtd: eurToCents(a.resultYtdEur), afaYtd: eurToCents(a.afaYtdEur ?? 0) };
       const err = validateBwa(v);
       if (err) throw new ToolError(err);
-      const est = await saveBwa(v, "mcp");
+      const est = await saveBwa(v, "mcp", a.vatPayableEur === undefined ? null : { payable: eurToCents(a.vatPayableEur) });
       return { gespeichert: `${a.month}/${a.year}`, schaetzung: est.map((x) => ({ jahr: x.year, abschlussVorsichtig: e(x.low.settlementTotal), abschlussPessimistisch: e(x.high.settlementTotal) })) };
     },
   }),

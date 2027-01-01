@@ -18,7 +18,9 @@ export interface TaxReserveInput {
   /** Erwartete Abschlusszahlung je Jahr (Cent, positiv = Nachzahlung). */
   years: { year: number; settled: boolean; low: number; high: number }[];
   /** periodEnd exklusiv; payable positiv = Zahllast. */
-  vat: { label: string; periodEnd: Date; dueDate: Date; payable: number }[];
+  vat: { label: string; periodEnd: Date; dueDate: Date; payable: number; paid: boolean }[];
+  /** USt-Sondervorauszahlung fürs Folgejahr (ADR-0012). */
+  prepayment?: { year: number; amount: number; dueDate: Date; paid: boolean } | null;
 }
 
 export interface TaxReserveItem {
@@ -37,7 +39,7 @@ export interface TaxReserve {
   freeHigh: number;
 }
 
-export function computeTaxReserve({ today, liquidity, years, vat }: TaxReserveInput): TaxReserve {
+export function computeTaxReserve({ today, liquidity, years, vat, prepayment }: TaxReserveInput): TaxReserve {
   const items: TaxReserveItem[] = [];
   const thisYear = today.getUTCFullYear();
   for (const y of [...years].sort((a, b) => a.year - b.year)) {
@@ -53,9 +55,11 @@ export function computeTaxReserve({ today, liquidity, years, vat }: TaxReserveIn
     });
   }
   for (const v of vat) {
-    const open = v.periodEnd.getTime() <= today.getTime() && v.dueDate.getTime() >= today.getTime();
-    if (!open || v.payable <= 0) continue;
+    if (v.periodEnd.getTime() > today.getTime() || v.paid || v.payable <= 0) continue;
     items.push({ label: `USt ${v.label}`, low: v.payable, high: v.payable, due: v.dueDate });
+  }
+  if (prepayment && !prepayment.paid && prepayment.amount > 0) {
+    items.push({ label: `USt-Sondervorauszahlung ${prepayment.year}`, low: prepayment.amount, high: prepayment.amount, due: prepayment.dueDate });
   }
   const totalLow = items.reduce((s, i) => s + i.low, 0);
   const totalHigh = items.reduce((s, i) => s + i.high, 0);

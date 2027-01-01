@@ -210,21 +210,50 @@ export interface ProfitProjectionInput {
   adjustment: number;
   /** Erwartete, noch unsichere Abschlussbuchungen (negativ = gewinnmindernd). */
   expectedClosing: number;
+  /** Angleichung der Monate ohne BWA an die BWA; null = nicht möglich. */
+  calibration?: BwaCalibration | null;
+}
+
+/** Je Monat, nach Abschreibung, Gewerbesteuer zurückgerechnet (Cent). */
+export interface BwaCalibration {
+  /** Durchschnittlicher Gewinn laut BWA. */
+  average: number;
+  /** Um so viel lag die BWA im Schnitt über den eigenen Buchungen. */
+  deviation: number;
+}
+
+/** Vergleicht BWA-Zeiträume mit den gewinnwirksamen Buchungen derselben Monate. */
+export function calibrateToBwa(
+  periods: { months: number; resultYtd: number; tradeTaxBooked: number; afaYtd: number; bookings: number }[],
+): BwaCalibration | null {
+  const months = periods.reduce((s, p) => s + p.months, 0);
+  if (months === 0) return null;
+  const bwa = periods.reduce((s, p) => s + p.resultYtd + p.tradeTaxBooked, 0);
+  const booked = periods.reduce((s, p) => s + p.bookings - p.afaYtd, 0);
+  return { average: Math.round(bwa / months), deviation: Math.round((bwa - booked) / months) };
 }
 
 /**
  * Gewinn-Hochrechnung fürs Jahr (Cent).
  * high = BWA + gebuchte Gewerbesteuer (nie abziehbar, § 4 Abs. 5b EStG)
  *        + Folgemonate − restliche AfA + Korrektur (pessimistisch)
- * low  = high + gewinnmindernde erwartete Abschlussbuchungen (günstig)
+ * low  = wie high, zusätzlich mit erwarteten Abschlussbuchungen (günstig)
+ * Monate ohne BWA werden um die übliche Abweichung zur BWA angehoben; high setzt
+ * sie mindestens mit dem BWA-Durchschnitt an (ADR-0012).
  */
 export function projectProfit(i: ProfitProjectionInput): { low: number; high: number; afaRest: number } {
   const remaining = Math.max(0, 12 - i.bwaMonth);
   const afaPerMonth = i.bwaMonth > 0 ? i.afaYtd / i.bwaMonth : (i.afaPerMonthFallback ?? 0);
   const afaRest = Math.round(afaPerMonth * remaining);
-  const after = i.monthsAfterBwa.reduce((s, v) => s + v, 0);
-  const high = i.bwaResultYtd + Math.max(0, i.tradeTaxBookedYtd) + after - afaRest + i.adjustment;
-  return { low: high + Math.min(0, i.expectedClosing), high, afaRest };
+  const expected = i.monthsAfterBwa.map((v) => v + (i.calibration?.deviation ?? 0));
+  const floor = i.calibration ? i.calibration.average + afaPerMonth : -Infinity;
+  const sum = (values: number[]) => Math.round(values.reduce((s, v) => s + v, 0));
+  const fixed = i.bwaResultYtd + Math.max(0, i.tradeTaxBookedYtd) - afaRest + i.adjustment;
+  return {
+    low: fixed + sum(expected) + Math.min(0, i.expectedClosing),
+    high: fixed + sum(expected.map((v) => Math.max(v, floor))),
+    afaRest,
+  };
 }
 
 /**

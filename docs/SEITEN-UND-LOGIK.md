@@ -434,8 +434,15 @@ quartalsweise, ~365 T → jährlich. Vorschlagsbetrag = Median.
 **Was sie zeigt:** **USt-Zahllast je Voranmeldungszeitraum** (Fälligkeit = 10. des Folgemonats,
 mit Dauerfristverlängerung einen Monat später; Einstellung `tax.vatExtension`) und die **Steuerrücklage**.
 
-**Rechenlogik (`getVatForecast`)**
-- **Bevorzugt echte sevDesk-Steuerbeträge** (nur Belege/Rechnungen in EUR mit MwSt > 0):
+**Führende Quelle (ADR-0012):** BWA und USt-Voranmeldung des Steuerberaters. Kontobuchungen ändern auf dieser Seite keinen Betrag.
+
+**Rechenlogik (`getVatForecast`, `src/lib/vat-sources.ts`)**
+- **Voranmeldung vorhanden:** Umsatzsteuer, Vorsteuer und Zahlbetrag (Kennziffer 83) aus dem BWA-PDF.
+  „Bezahlt am“ = Abbuchung mit genau diesem Betrag bis 45 Tage nach Fälligkeit, sonst bleibt sie offen.
+- **Abgelaufener Monat ohne Voranmeldung:** der höhere Wert aus sevDesk und dem Schnitt der letzten drei
+  Voranmeldungen; Dezember abzüglich der angerechneten Sondervorauszahlung.
+- **Sondervorauszahlung** fürs neue Jahr: laut Antrag im Dezemberbericht, sonst ein Elftel der USt des Vorjahres.
+- Die Schätzung nutzt **bevorzugt echte sevDesk-Steuerbeträge** (nur Belege/Rechnungen in EUR mit MwSt > 0):
   `USt auf Erlöse` (Output) und `Vorsteuer` (Input) je Monat.
 - **Ohne Token:** Schätzung aus den gebuchten Umsätzen bei einheitlichem Satz –
   Netto = `Brutto / (1 + Satz)`, USt = Brutto − Netto.
@@ -444,10 +451,18 @@ mit Dauerfristverlängerung einen Monat später; Einstellung `tax.vatExtension`)
 
 **Steuerrücklage (ADR-0011, `src/lib/tax-reserve.ts`, MCP `get_tax_reserve`)**
 - Summe aus: erwarteter Abschlusszahlung je abgelaufenem Jahr (nicht „erledigt“), laufendem Jahr anteilig nach
-  abgelaufenen Monaten und Zahllast abgelaufener USt-Zeiträume bis einschließlich Fälligkeitstag.
-- **Kontostand nach Rücklage** = Liquidität − Rücklage, günstig und pessimistisch. Erwartete Erstattungen und die
-  USt-Sondervorauszahlung mindern die Rücklage nicht; festgesetzte Vorauszahlungen gelten als bezahlt.
+  abgelaufenen Monaten, unbezahlter Zahllast abgelaufener USt-Zeiträume und offener Sondervorauszahlung.
+- **Kontostand nach Rücklage** = Liquidität − Rücklage, günstig und pessimistisch. Erwartete Erstattungen
+  mindern die Rücklage nicht; festgesetzte Vorauszahlungen gelten als bezahlt.
 - Nur Anzeige, kein Abfluss in der Prognose: dort stehen die Zahlungen als Planposten.
+
+**Geplante Steuerzahlungen (`src/lib/tax-payments.ts`)**
+- Planposten der Kategorien Einkommensteuer, Gewerbesteuer und Umsatzsteuer je Monat, zwölf Monate voraus;
+  daneben die USt laut Voranmeldung bzw. Schätzung zum Vergleich.
+
+**Ausgelesene BWA-Werte (`src/lib/bwa-overview.ts`)**
+- Je Monat alle Zeilen des PDFs samt Voranmeldung. „Summen geprüft“ = Einzelzeilen ergeben die Summen;
+  „Vormonate geändert“ = aufgelaufener Wert passt nicht zum Vormonat; „BWA fehlt“ = kein Bericht.
 
 **Ertragsteuer-Schätzung (ADR-0010, `src/lib/tax-estimate.ts`, `src/lib/income-tax.ts`)**
 - Je Jahr mit **Steuerprofil** (Angaben aus dem letzten Bescheid, MCP `set_tax_profile`): erwartete
@@ -458,7 +473,9 @@ mit Dauerfristverlängerung einen Monat später; Einstellung `tax.vatExtension`)
   Szenario; Kategorien mit „nicht gewinnwirksam“ ausgenommen) − restliche AfA (AfA-Durchschnitt der BWA)
   + Korrektur laut Profil + die bis zum BWA-Monat gezahlte Gewerbesteuer, weil die BWA sie als Ausgabe bucht,
   steuerlich aber nicht abziehbar ist (in beiden Varianten). **Günstig** zusätzlich − erwartete Abschlussbuchungen
-  laut Profil (`expectedClosing`); ohne diese Angabe sind beide Varianten gleich.
+  laut Profil (`expectedClosing`); ohne diese Angabe unterscheiden sich die Varianten nur durch Monate ohne BWA.
+- **Monate ohne BWA (ADR-0012):** Ist/Plan plus die übliche Abweichung der Buchungen zur BWA; pessimistisch
+  mindestens der durchschnittliche BWA-Gewinn je Monat. Bezug: eigenes Jahr ab sechs BWA-Monaten, sonst mit Vorjahr.
 - **Steuer:** § 32a-Tarif (2024–2026; spätere Jahre mit dem letzten Tarif, Hinweis), Splitting,
   Günstigerprüfung Kinderfreibetrag/Kindergeld, § 35 (4 × Messbetrag, max. GewSt bzw. ESt), Soli mit
   Freigrenze/Milderungszone, KiSt ohne § 35; GewSt: Gewinn auf 100 € abgerundet − 24.500 € × 3,5 % × Hebesatz.

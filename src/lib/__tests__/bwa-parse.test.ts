@@ -17,7 +17,7 @@ Personalkosten 2.500,00 7.500,00
 Abschreibungen 1.000,00 3.000,00
 sonstige 4.000,00 12.000,00
 Vorsteuer (inkl. USt-Zahlung) 5.000,00 15.000,00
-- Zugang Verbindlichkeiten 0,00 -1.234,56
+- Zugang Verbindlichkeiten 0,00 1.234,56
 Betriebsausgaben 12.600,00 36.565,44
 Vorläufiges betriebswirtschaftliches
 Ergebnis der Einnahmen-Ausgaben-BWA 23.100,00 70.681,47
@@ -36,14 +36,42 @@ describe("parseBwaText", () => {
         expensesYtd: 36_565_44,
         resultYtd: 70_681_47,
         afaYtd: 3_000_00,
+        rows: expect.any(Array),
       },
     });
+  });
+
+  it("liest alle Zeilen mit Monats- und aufgelaufenem Wert, damit man sie mit dem PDF vergleichen kann", () => {
+    const r = parseBwaText(KURZBERICHT);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.value.rows.map((z) => [z.label, z.month, z.ytd])).toEqual([
+      ["Betriebliche und sonstige Erlöse", 30_000_00, 90_123_45],
+      ["Erhaltene Anzahlungen", 0, 0],
+      ["Umsatzsteuer (inkl. USt-Erstattung)", 5_700_00, 17_123_46],
+      ["- Zugang Forderungen", 0, 0],
+      ["Betriebseinnahmen", 35_700_00, 107_246_91],
+      ["Material-/Wareneinkauf", 0, 0],
+      ["Fremdleistungen", 100_00, 300_00],
+      ["Personalkosten", 2_500_00, 7_500_00],
+      ["Abschreibungen", 1_000_00, 3_000_00],
+      ["sonstige", 4_000_00, 12_000_00],
+      ["Vorsteuer (inkl. USt-Zahlung)", 5_000_00, 15_000_00],
+      ["- Zugang Verbindlichkeiten", 0, 1_234_56],
+      ["Betriebsausgaben", 12_600_00, 36_565_44],
+      ["Ergebnis der Einnahmen-Ausgaben-BWA", 23_100_00, 70_681_47],
+    ]);
+  });
+
+  it("Prüfsumme: die Einzelzeilen müssen die Summen ergeben", () => {
+    const r = parseBwaText(KURZBERICHT.replace("sonstige 4.000,00 12.000,00", "sonstige 4.000,00 12.900,00"));
+    expect(r).toEqual({ ok: false, error: expect.stringContaining("Einzelzeilen") });
   });
 
   it("negatives Ergebnis", () => {
     const t = KURZBERICHT
       .replace("Betriebsausgaben 12.600,00 36.565,44", "Betriebsausgaben 12.600,00 108.481,41")
-      .replace("Ergebnis der Einnahmen-Ausgaben-BWA 23.100,00 70.681,47", "Ergebnis der Einnahmen-Ausgaben-BWA -2.000,00 -1.234,50");
+      .replace("Ergebnis der Einnahmen-Ausgaben-BWA 23.100,00 70.681,47", "Ergebnis der Einnahmen-Ausgaben-BWA 23.100,00 -1.234,50")
+      .replace("sonstige 4.000,00 12.000,00", "sonstige 4.000,00 83.915,97");
     const r = parseBwaText(t);
     expect(r.ok && r.value.resultYtd).toBe(-1_234_50);
   });

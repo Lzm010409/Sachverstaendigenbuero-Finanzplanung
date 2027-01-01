@@ -38,6 +38,8 @@ const nextConfig = {
   // Node-Paket laden (pdf.js-Build mit eigenem Worker-Fallback).
   serverExternalPackages: ["unpdf"],
   reactStrictMode: true,
+  // Mehrere BWA-PDFs in einem Upload (ADR-0012); Standard wäre 1 MB.
+  experimental: { serverActions: { bodySizeLimit: "8mb" } },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

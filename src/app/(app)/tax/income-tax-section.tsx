@@ -72,7 +72,9 @@ export async function IncomeTaxSection() {
                   <div className="text-right">
                     <div className="text-xs uppercase tracking-wide text-slate-500">Abschlusszahlung</div>
                     <div className="text-lg">
-                      <Betrag cents={e.low.settlementTotal} bold /> <span className="text-slate-400">bis</span>{" "}
+                      {e.low.settlementTotal !== e.high.settlementTotal && (
+                        <><Betrag cents={e.low.settlementTotal} bold /> <span className="text-slate-400">bis</span>{" "}</>
+                      )}
                       <Betrag cents={e.high.settlementTotal} bold />
                     </div>
                   </div>
@@ -82,7 +84,7 @@ export async function IncomeTaxSection() {
                   <thead>
                     <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
                       <th className="py-1 text-left font-medium"></th>
-                      <th className="py-1 text-right font-medium">vorsichtig</th>
+                      <th className="py-1 text-right font-medium">günstig</th>
                       <th className="py-1 text-right font-medium">pessimistisch</th>
                     </tr>
                   </thead>
@@ -99,10 +101,11 @@ export async function IncomeTaxSection() {
                   <summary className="cursor-pointer">Wie der Gewinn zustande kommt</summary>
                   <ul className="mt-1 space-y-0.5">
                     <li>BWA-Ergebnis bis {e.bwaMonth > 0 ? MONATE[e.bwaMonth] : "–"}: {formatCents(e.profit.bwaResultYtd)}</li>
+                    <li>+ in der BWA gebuchte Gewerbesteuer (steuerlich nicht abziehbar): {formatCents(e.profit.tradeTaxBookedYtd)}</li>
                     <li>+ Monate danach (Ist und Plan, ohne nicht gewinnwirksame Kategorien): {formatCents(e.profit.monthsAfterBwa)}</li>
                     <li>− restliche Abschreibungen: {formatCents(e.profit.afaRest)}</li>
                     {e.profit.adjustment !== 0 && <li>+ Korrektur laut Profil: {formatCents(e.profit.adjustment)}</li>}
-                    <li>Pessimistisch zusätzlich + in der BWA gebuchte Gewerbesteuer (steuerlich nicht abziehbar): {formatCents(e.profit.tradeTaxBookedYtd)}</li>
+                    {e.profit.expectedClosing !== 0 && <li>Nur günstig: erwartete Abschlussbuchungen laut Profil: {formatCents(e.profit.expectedClosing)}</li>}
                   </ul>
                 </details>
 

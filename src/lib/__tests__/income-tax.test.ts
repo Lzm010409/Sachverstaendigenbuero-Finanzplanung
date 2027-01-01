@@ -88,18 +88,31 @@ describe("computeTaxes", () => {
 });
 
 describe("projectProfit", () => {
-  it("BWA + Monate danach − AfA-Rest; die pessimistische Variante rechnet die gebuchte GewSt zurück", () => {
-    const r = projectProfit({
-      bwaMonth: 10,
-      bwaResultYtd: 200_000_00,
-      afaYtd: 20_000_00,
-      tradeTaxBookedYtd: 30_000_00,
-      monthsAfterBwa: [10_000_00, 12_000_00],
-      adjustment: 1_000_00,
-    });
-    // AfA-Rest = 20.000 / 10 × 2 = 4.000
-    expect(r.low).toBe(200_000_00 + 22_000_00 - 4_000_00 + 1_000_00);
-    expect(r.high).toBe(r.low + 30_000_00);
+  const basis = {
+    bwaMonth: 10,
+    bwaResultYtd: 200_000_00,
+    afaYtd: 20_000_00,
+    tradeTaxBookedYtd: 30_000_00,
+    monthsAfterBwa: [10_000_00, 12_000_00],
+    adjustment: 1_000_00,
+    expectedClosing: 0,
+  };
+  // AfA-Rest = 20.000 / 10 × 2 = 4.000
+  const steuerlich = 200_000_00 + 30_000_00 + 22_000_00 - 4_000_00 + 1_000_00;
+
+  it("rechnet die in der BWA gebuchte Gewerbesteuer in BEIDEN Varianten zurück (nicht abziehbar)", () => {
+    const r = projectProfit(basis);
+    expect(r.high).toBe(steuerlich);
+    expect(r.low).toBe(steuerlich);
+  });
+  it("günstige Variante zieht erwartete Abschlussbuchungen ab, die pessimistische nicht", () => {
+    const r = projectProfit({ ...basis, expectedClosing: -15_000_00 });
+    expect(r.high).toBe(steuerlich);
+    expect(r.low).toBe(steuerlich - 15_000_00);
+  });
+  it("gewinnerhöhende Abschlussbuchungen machen die günstige Variante nicht schlechter als die pessimistische", () => {
+    const r = projectProfit({ ...basis, expectedClosing: 5_000_00 });
+    expect(r.low).toBe(r.high);
   });
   it("ohne BWA zählt nur die Monatsprojektion; AfA aus der Vorgabe je Monat", () => {
     const r = projectProfit({
@@ -110,6 +123,7 @@ describe("projectProfit", () => {
       tradeTaxBookedYtd: 0,
       monthsAfterBwa: new Array(12).fill(15_000_00),
       adjustment: 0,
+      expectedClosing: 0,
     });
     expect(r.low).toBe(12 * 15_000_00 - 12 * 2_000_00);
     expect(r.high).toBe(r.low);

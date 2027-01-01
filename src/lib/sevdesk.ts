@@ -1,4 +1,5 @@
 import { startOfDayUTC } from "./dates";
+import type { PaidInvoiceDates } from "./open-item-payments";
 
 // Client für die sevDesk-API v1. Wir lesen Bankkonten (CheckAccount) und deren
 // Umsätze (CheckAccountTransaction). Auth-Header: `Authorization: <token>`.
@@ -144,6 +145,7 @@ export interface SevdeskOpenItem {
   reference: string | null;
   amountCents: number; // Bruttobetrag, positiv
   paidAmountCents: number; // bereits bezahlter Anteil
+  issueDate: Date | null; // Rechnungs-/Belegdatum
   dueDate: Date;
   // Mahnstufe aus sevDesk (Rechnungsfeld dunningLevel: 1=Zahlungserinnerung,
   // 2=1. Mahnung, 3=2. Mahnung; null=keine). Belege haben keine -> 0.
@@ -188,25 +190,33 @@ function firstDate(o: RawSevObject, keys: string[]): Date | null {
   return null;
 }
 
-// Rechnungen (Ausgangsrechnungen) -> offene Forderungen (nur unbezahlte).
+/** Offene Ausgangsrechnungen (Forderungen). */
 export async function fetchOpenInvoices(token: string): Promise<SevdeskOpenItem[]> {
+  return (await fetchInvoices(token)).open;
+}
+
+/** Ausgangsrechnungen: offene als Forderungen, bezahlte nur mit ihren Daten. */
+export async function fetchInvoices(token: string): Promise<{ open: SevdeskOpenItem[]; paid: PaidInvoiceDates[] }> {
   const objs = await sevGetAll(`/Invoice?embed=contact`, token);
-  const out: SevdeskOpenItem[] = [];
+  const open: SevdeskOpenItem[] = [];
+  const paidInvoices: PaidInvoiceDates[] = [];
   for (const o of objs) {
     const status = Number(o.status ?? 0);
     if (status < 200) continue; // Entwürfe überspringen
-    if (status >= STATUS_PAID) continue; // von sevDesk als bezahlt markiert
+    const issueDate = firstDate(o, ["invoiceDate", "deliveryDate"]);
+    const addPaid = () => paidInvoices.push({ externalId: String(o.id), issueDate, paidDate: firstDate(o, ["payDate"]) });
+    if (status >= STATUS_PAID) { addPaid(); continue; } // von sevDesk als bezahlt markiert
     const amount = toNumberOrNull(o.sumGross ?? o.sumgross);
     if (amount == null || amount === 0) continue;
     const grossCents = Math.round(Math.abs(amount) * 100);
     const paid = paidCents(o, amount);
-    if (grossCents - paid <= SETTLED_TOLERANCE_CENTS) continue; // (nahezu) vollständig bezahlt
-    const date = firstDate(o, ["invoiceDate", "deliveryDate", "createDate"]) ?? startOfDayUTC(new Date());
+    if (grossCents - paid <= SETTLED_TOLERANCE_CENTS) { addPaid(); continue; } // (nahezu) vollständig bezahlt
+    const date = issueDate ?? firstDate(o, ["createDate"]) ?? startOfDayUTC(new Date());
     // Fälligkeit = Rechnungsdatum + Zahlungsziel (timeToPay). `payDate` ist das
     // tatsächliche Zahldatum (bei offenen Rechnungen null) – nicht die Fälligkeit.
     const timeToPay = Number(o.timeToPay ?? 0);
     const due = addDaysLocal(date, Number.isFinite(timeToPay) ? timeToPay : 0);
-    out.push({
+    open.push({
       externalId: String(o.id),
       source: "sevdesk-invoice",
       kind: "RECEIVABLE",
@@ -214,11 +224,12 @@ export async function fetchOpenInvoices(token: string): Promise<SevdeskOpenItem[
       reference: firstStr(o, ["invoiceNumber", "header"]) || null,
       amountCents: grossCents,
       paidAmountCents: paid,
+      issueDate,
       dueDate: due,
       reminderLevel: Math.min(3, Math.max(0, Math.floor(Number(o.dunningLevel) || 0))),
     });
   }
-  return out;
+  return { open, paid: paidInvoices };
 }
 
 // Belege (Eingangsrechnungen/Ausgaben) -> offene Verbindlichkeiten (unbezahlt).
@@ -263,6 +274,7 @@ export async function fetchOpenVouchers(
       reference: firstStr(o, ["voucherNumber", "description"]) || null,
       amountCents: grossCents,
       paidAmountCents: paid,
+      issueDate: firstDate(o, ["voucherDate"]),
       dueDate: due,
       reminderLevel: 0,
     });

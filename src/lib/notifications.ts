@@ -73,11 +73,12 @@ export async function buildDigest(): Promise<Digest> {
   try {
     const { estimateAllYears } = await import("./tax-estimate");
     for (const t of await estimateAllYears()) {
-      if (t.year < today.getUTCFullYear() - 1) continue;
+      if (t.settled || t.year < today.getUTCFullYear() - 1) continue;
+      const lo = t.low.settlementTotal;
       const hi = t.high.settlementTotal;
       alerts.push({
         level: hi > 0 ? "warn" : "info",
-        title: `Steuer ${t.year}: Abschlusszahlung voraussichtlich ${formatCents(t.low.settlementTotal)} bis ${formatCents(hi)}`,
+        title: `Steuer ${t.year}: Abschlusszahlung voraussichtlich ${lo === hi ? "" : `${formatCents(lo)} bis `}${formatCents(hi)}`,
         detail: `Plus = Nachzahlung, minus = Erstattung. ESt/Soli/KiSt und GewSt abzüglich festgesetzter Vorauszahlungen; Stand ${t.bwaMonth > 0 ? `BWA bis ${t.bwaMonth}/${t.year}` : "ohne BWA"} plus Ist und Plan. Planungswert, keine Steuerberechnung.`,
         href: "/tax",
       });

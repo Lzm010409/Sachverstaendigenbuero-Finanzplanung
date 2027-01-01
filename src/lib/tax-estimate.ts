@@ -12,11 +12,13 @@ export type EstimateTrigger = "bwa" | "profil" | "wochenbericht" | "manuell";
 
 export interface YearEstimate {
   year: number;
+  /** Bescheid da und bezahlt – zählt nicht mehr zur Steuerrücklage. */
+  settled: boolean;
   /** Stand der Daten: letzter BWA-Monat (0 = keine BWA für das Jahr). */
   bwaMonth: number;
   bwaSource: string | null;
   tariffYear: number;
-  profit: { low: number; high: number; bwaResultYtd: number; tradeTaxBookedYtd: number; monthsAfterBwa: number; afaRest: number; adjustment: number };
+  profit: { low: number; high: number; bwaResultYtd: number; tradeTaxBookedYtd: number; monthsAfterBwa: number; afaRest: number; adjustment: number; expectedClosing: number };
   low: TaxResult;
   high: TaxResult;
   /** Hinweise zur Güte (fehlender Tarif, keine BWA …). */
@@ -91,6 +93,7 @@ export async function estimateYear(year: number): Promise<YearEstimate | null> {
     tradeTaxBookedYtd,
     monthsAfterBwa,
     adjustment: profile.profitAdjustment,
+    expectedClosing: profile.expectedClosing,
   });
   const input = toInput(profile);
   const low = computeTaxes(proj.low, input);
@@ -100,12 +103,14 @@ export async function estimateYear(year: number): Promise<YearEstimate | null> {
 
   return {
     year,
+    settled: profile.settled,
     bwaMonth,
     bwaSource: bwa?.source ?? null,
     tariffYear: high.tariffYear,
     profit: {
       low: proj.low, high: proj.high, bwaResultYtd: bwa?.resultYtd ?? 0, tradeTaxBookedYtd,
       monthsAfterBwa: monthsAfterBwa.reduce((s, v) => s + v, 0), afaRest: proj.afaRest, adjustment: profile.profitAdjustment,
+      expectedClosing: Math.min(0, profile.expectedClosing),
     },
     low,
     high,

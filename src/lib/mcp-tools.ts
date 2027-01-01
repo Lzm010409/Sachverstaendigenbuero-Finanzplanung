@@ -127,7 +127,7 @@ function tool<A extends z.ZodTypeAny>(def: {
 
 const READ_AGGREGATES: McpTool[] = [
   tool({ name: "get_liquidity_kpis", description: "Liquiditäts-Kennzahlen: verfügbare Liquidität, Ø Einnahmen/Ausgaben pro Monat (3 Monate), Netto, Reichweite, offene Forderungen/Verbindlichkeiten, Nettoumlaufvermögen. EUR.", run: agentKpis }),
-  tool({ name: "get_forecast", description: "13-Wochen-Liquiditätsvorschau je Kalenderwoche, Tiefpunkt, Unterschreitung der Mindestliquidität, Prognose Tag 180. Enthält Planposten, offene Posten (überfällige Forderungen bis 90 Tage mit Ø Verzug) und Restbudgets. EUR.", run: agentForecast }),
+  tool({ name: "get_forecast", description: "13-Wochen-Liquiditätsvorschau je Kalenderwoche, Tiefpunkt, Unterschreitung der Mindestliquidität, Prognose Tag 180. Enthält Planposten, offene Posten (überfällige Forderungen bis 90 Tage je nach Alter verteilt) und Restbudgets. EUR.", run: agentForecast }),
   tool({ name: "get_open_items_aging", description: "Altersstruktur offener Forderungen, Ø Zahlungsdauer (DSO), Klumpenrisiko. EUR.", run: agentOpenItemsAging }),
   tool({ name: "get_tax_preview", description: "Umsatzsteuer-Vorschau je Voranmeldungszeitraum (USt, Vorsteuer, Zahllast, Fälligkeit). EUR.", run: agentTax }),
   tool({ name: "get_budgets", description: "Budget-Status eines Monats je Kategorie: Ist, Budget, Hochrechnung (Fixkosten = Ist, variabel = Ist + Planrate), Status. EUR.", run: agentBudgets }),
@@ -424,10 +424,10 @@ const READ_DATA: McpTool[] = [
   }),
   tool({
     name: "get_planning_settings",
-    description: "Planungs-Einstellungen: Mindestliquidität (EUR), USt-Satz, USt-Rhythmus, Soll-/Ist-Versteuerung. Keine Zugangsdaten.",
+    description: "Planungs-Einstellungen: Mindestliquidität (EUR), USt-Satz, USt-Rhythmus, Soll-/Ist-Versteuerung, Dauerfristverlängerung. Keine Zugangsdaten.",
     run: async () => {
       const s = await getPlanningSettings();
-      return { mindestliquiditaet: e(s.minLiquidityCents), ustSatz: s.vatRatePercent, ustRhythmus: s.vatCycle, versteuerung: s.vatBasis };
+      return { mindestliquiditaet: e(s.minLiquidityCents), ustSatz: s.vatRatePercent, ustRhythmus: s.vatCycle, versteuerung: s.vatBasis, dauerfristverlaengerung: s.vatExtension };
     },
   }),
 ];
@@ -897,7 +897,7 @@ const WRITE: McpTool[] = [
   // --- Ertragsteuer-Schätzung (ADR-0010)
   tool({
     name: "get_tax_estimate",
-    description: "Schätzung der ESt-/GewSt-Abschlusszahlung je Jahr mit Steuerprofil: Gewinn-Hochrechnung (BWA-Kurzbericht + Ist/Plan der Folgemonate − restliche AfA), Steuern, festgesetzte Vorauszahlungen, Abschlusszahlung vorsichtig/pessimistisch (pessimistisch = in der BWA gebuchte GewSt zurückgerechnet), BWA-Stand und Verlauf. Planungswert, keine Steuerberatung. EUR.",
+    description: "Schätzung der ESt-/GewSt-Abschlusszahlung je Jahr mit Steuerprofil: Gewinn-Hochrechnung (BWA-Kurzbericht + Ist/Plan der Folgemonate − restliche AfA), Steuern, festgesetzte Vorauszahlungen, Abschlusszahlung vorsichtig/pessimistisch (in der BWA gebuchte GewSt ist in beiden zurückgerechnet; vorsichtig = zusätzlich mit erwarteten Abschlussbuchungen laut Profil, also der günstigere Fall), BWA-Stand und Verlauf. Planungswert, keine Steuerberatung. EUR.",
     inputSchema: schema({ year: S.int("nur dieses Jahr (optional)", 2020, 2100) }),
     args: z.object({ year: z.number().int().min(2020).max(2100).optional() }).strict(),
     run: async ({ year }) => {
@@ -912,16 +912,31 @@ const WRITE: McpTool[] = [
       });
       return {
         jahre: list.map((x) => x && ({
-          jahr: x.year, bwaBisMonat: x.bwaMonth, bwaQuelle: x.bwaSource, tarifJahr: x.tariffYear,
+          jahr: x.year, erledigt: x.settled, bwaBisMonat: x.bwaMonth, bwaQuelle: x.bwaSource, tarifJahr: x.tariffYear,
           gewinn: {
             vorsichtig: e(x.profit.low), pessimistisch: e(x.profit.high), bwaErgebnis: e(x.profit.bwaResultYtd),
             gewstAusBwaZurueckgerechnet: e(x.profit.tradeTaxBookedYtd), folgemonateIstPlan: e(x.profit.monthsAfterBwa),
-            restlicheAfa: e(x.profit.afaRest), korrektur: e(x.profit.adjustment),
+            restlicheAfa: e(x.profit.afaRest), korrektur: e(x.profit.adjustment), erwarteteAbschlussbuchungen: e(x.profit.expectedClosing),
           },
           vorsichtig: tax(x.low), pessimistisch: tax(x.high), hinweise: x.notes,
         })),
         bwaBerichte: bwas.map((b) => ({ jahr: b.year, monat: b.month, ergebnisKum: e(b.resultYtd), einnahmenKum: e(b.incomeYtd), afaKum: e(b.afaYtd), quelle: b.source })),
         verlauf: history.map((h) => ({ jahr: h.year, am: d(h.createdAt), anlass: h.trigger, bwaBisMonat: h.bwaMonth, abschlussVorsichtig: e(h.settlementLow), abschlussPessimistisch: e(h.settlementHigh), gewinnPessimistisch: e(h.profitHigh) })),
+      };
+    },
+  }),
+  tool({
+    name: "get_tax_reserve",
+    description: "Steuerrücklage: noch nicht bezahlte Steuern abgelaufener Zeiträume (ESt/GewSt je Jahr, laufendes Jahr anteilig, USt) gegen den heutigen Kontostand – günstig und pessimistisch. Planungswert, keine Steuerberatung. EUR.",
+    run: async () => {
+      const { getTaxReserve, TAX_RESERVE_NOTES } = await import("./tax-reserve-data");
+      const r = await getTaxReserve();
+      return {
+        kontostand: e(r.liquidity), mindestliquiditaet: e(r.minLiquidity),
+        posten: r.items.map((i) => ({ posten: i.label, faellig: i.due ? d(i.due) : null, guenstig: e(i.low), pessimistisch: e(i.high) })),
+        ruecklage: { guenstig: e(r.totalLow), pessimistisch: e(r.totalHigh) },
+        nachRuecklage: { guenstig: e(r.freeLow), pessimistisch: e(r.freeHigh) },
+        hinweise: TAX_RESERVE_NOTES,
       };
     },
   }),
@@ -935,7 +950,9 @@ const WRITE: McpTool[] = [
       withheldTaxEur: S.eur("anrechenbare Lohnsteuer/KiSt/Soli"), churchTaxPct: S.int("Kirchensteuersatz in % (0 = keine)", 0, 9),
       splitting: S.bool("Zusammenveranlagung"), incomeTaxAdjustmentEur: S.eur("feste ESt-Zu-/Abschläge (z. B. Kapitalerträge +, Handwerker −)"),
       prepaymentIncomeTaxEur: S.eur("festgesetzte ESt-Vorauszahlungen inkl. Soli/KiSt"), prepaymentTradeTaxEur: S.eur("festgesetzte GewSt-Vorauszahlungen"),
-      profitAdjustmentEur: S.eur("pauschale Gewinnkorrektur (Abschlussbuchungen)"),
+      profitAdjustmentEur: S.eur("pauschale Gewinnkorrektur, gilt in beiden Varianten"),
+      expectedClosingEur: S.eur("erwartete, noch unsichere Abschlussbuchungen (negativ = gewinnmindernd); nur in der günstigeren Variante"),
+      settled: S.bool("Bescheid liegt vor und ist bezahlt – Jahr zählt nicht mehr zur Steuerrücklage"),
       settlementPlannedItemId: S.id("Planposten für die Nachzahlung (leer = keiner)"), settlementFloorEur: S.eur("Untergrenze dieses Planpostens (positiv)"),
       note: S.str("Notiz (ohne personenbezogene Daten)"),
     }, ["year"]),
@@ -944,7 +961,8 @@ const WRITE: McpTool[] = [
       otherIncomeEur: eur.optional(), deductionsEur: posEur.optional(), childAllowanceEur: posEur.optional(), childBenefitEur: posEur.optional(),
       withheldTaxEur: posEur.optional(), churchTaxPct: z.number().int().min(0).max(9).optional(), splitting: z.boolean().optional(),
       incomeTaxAdjustmentEur: eur.optional(), prepaymentIncomeTaxEur: posEur.optional(), prepaymentTradeTaxEur: posEur.optional(),
-      profitAdjustmentEur: eur.optional(), settlementPlannedItemId: id.nullable().optional(), settlementFloorEur: posEur.nullable().optional(),
+      profitAdjustmentEur: eur.optional(), expectedClosingEur: eur.max(0, "Nur gewinnmindernde Buchungen (≤ 0).").optional(), settled: z.boolean().optional(),
+      settlementPlannedItemId: id.nullable().optional(), settlementFloorEur: posEur.nullable().optional(),
       note: z.string().max(500).optional(),
     }).strict(),
     run: async (a) => {
@@ -957,7 +975,7 @@ const WRITE: McpTool[] = [
         hebesatzPct: a.hebesatzPct, otherIncome: c(a.otherIncomeEur), deductions: c(a.deductionsEur), childAllowance: c(a.childAllowanceEur),
         childBenefit: c(a.childBenefitEur), withheldTax: c(a.withheldTaxEur), churchTaxPct: a.churchTaxPct, splitting: a.splitting,
         incomeTaxAdjustment: c(a.incomeTaxAdjustmentEur), prepaymentIncomeTax: c(a.prepaymentIncomeTaxEur), prepaymentTradeTax: c(a.prepaymentTradeTaxEur),
-        profitAdjustment: c(a.profitAdjustmentEur), settlementPlannedItemId: a.settlementPlannedItemId,
+        profitAdjustment: c(a.profitAdjustmentEur), expectedClosing: c(a.expectedClosingEur), settled: a.settled, settlementPlannedItemId: a.settlementPlannedItemId,
         settlementFloor: a.settlementFloorEur === undefined ? undefined : a.settlementFloorEur === null ? null : eurToCents(a.settlementFloorEur),
         note: a.note,
       };
@@ -993,17 +1011,19 @@ const WRITE: McpTool[] = [
   // --- Einstellungen (nur Planung, keine Zugangsdaten)
   tool({
     name: "update_planning_settings", write: true,
-    description: "Planungs-Einstellungen ändern: Mindestliquidität (EUR), USt-Satz (%), USt-Rhythmus, Soll-/Ist-Versteuerung.",
+    description: "Planungs-Einstellungen ändern: Mindestliquidität (EUR), USt-Satz (%), USt-Rhythmus, Soll-/Ist-Versteuerung, Dauerfristverlängerung.",
     inputSchema: schema({
       minLiquidityEur: S.eur("Mindestliquidität"), vatRatePercent: S.num("USt-Satz in %"),
       vatCycle: S.enum("USt-Rhythmus", ["monthly", "quarterly"]), vatBasis: S.enum("Versteuerung", ["soll", "ist"]),
+      vatExtension: S.bool("Dauerfristverlängerung (USt einen Monat später fällig)"),
     }),
-    args: z.object({ minLiquidityEur: posEur.optional(), vatRatePercent: z.number().min(0).max(100).optional(), vatCycle: z.enum(["monthly", "quarterly"]).optional(), vatBasis: z.enum(["soll", "ist"]).optional() }).strict(),
+    args: z.object({ minLiquidityEur: posEur.optional(), vatRatePercent: z.number().min(0).max(100).optional(), vatCycle: z.enum(["monthly", "quarterly"]).optional(), vatBasis: z.enum(["soll", "ist"]).optional(), vatExtension: z.boolean().optional() }).strict(),
     run: async (a) => {
       if (a.minLiquidityEur !== undefined) await setSetting("liquidity.minThreshold", String(eurToCents(a.minLiquidityEur)));
       if (a.vatRatePercent !== undefined) await setSetting("tax.vatRate", String(a.vatRatePercent));
       if (a.vatCycle) await setSetting("tax.vatCycle", a.vatCycle);
       if (a.vatBasis) await setSetting("tax.vatBasis", a.vatBasis);
+      if (a.vatExtension !== undefined) await setSetting("tax.vatExtension", String(a.vatExtension));
       return { gespeichert: true };
     },
   }),

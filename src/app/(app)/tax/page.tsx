@@ -4,11 +4,12 @@ import { todayUTC } from "@/lib/dates";
 import { formatCents } from "@/lib/money";
 import { PageAlerts } from "@/components/page-alerts";
 import { IncomeTaxSection } from "./income-tax-section";
+import { TaxReserveSection } from "./tax-reserve-section";
 
 export const dynamic = "force-dynamic";
 
 export default async function TaxPage() {
-  const { ratePercent, cycle, basis, source, periods } = await getVatForecast(3, 3);
+  const { ratePercent, cycle, basis, extension, source, periods } = await getVatForecast(3, 3);
   const basisLabel = basis === "ist" ? "Istversteuerung (nach Zahldatum)" : "Sollversteuerung (nach Rechnungsdatum)";
   const today = todayUTC();
   const upcoming = periods.filter((p) => p.dueDate >= today && p.vatPayable > 0);
@@ -26,11 +27,14 @@ export default async function TaxPage() {
             <span className="text-amber-600">geschätzt aus Umsätzen ({String(ratePercent).replace(".", ",")} %)</span>
           )}{" "}
           · <span className="font-medium text-slate-600">{basisLabel}</span>
+          {extension && <> · mit Dauerfristverlängerung</>}
           {" "}· Zyklus/Besteuerungsart unter <Link href="/settings" className="text-brand underline">Einstellungen</Link>.
         </p>
       </div>
 
       <PageAlerts page="/tax" />
+
+      <TaxReserveSection />
 
       {nextDue && (
         <div className="card flex items-start gap-3 border-amber-200 bg-amber-50 text-sm text-amber-800">

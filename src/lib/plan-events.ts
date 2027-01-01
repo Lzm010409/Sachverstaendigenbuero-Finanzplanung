@@ -4,7 +4,7 @@
 //
 // 1. scheduleOpenItems – offene Posten realistisch terminieren:
 //    - nicht fällig: am Fälligkeitsdatum (offener Restbetrag),
-//    - Forderung 1–90 Tage überfällig: heute + Ø Zahlungsverzug,
+//    - Forderung 1–90 Tage überfällig: je nach eigenem Alter (ADR-0011),
 //    - Forderung > 90 Tage überfällig: NICHT eingeplant (nur Risiko-Anzeige),
 //    - überfällige Verbindlichkeit: vorsichtig auf heute.
 // 2. budgetRestEvents – Budgets fließen automatisch als Restbudget ein:
@@ -22,8 +22,12 @@ const DAY = 86_400_000;
 
 /** Ab so vielen Tagen Überfälligkeit wird eine Forderung nicht mehr eingeplant. */
 export const OVERDUE_CUTOFF_DAYS = 90;
-/** Standard-Zahlungsverzug, wenn zu wenig Historie vorliegt. */
-export const DEFAULT_DELAY_DAYS = 14;
+/** Erwartete Restdauer, wenn zu wenig Historie vorliegt. */
+const DEFAULT_REMAINING_DAYS = 14;
+/** Erwartete Restdauer, wenn kaum jemand so spät noch gezahlt hat (vorsichtig). */
+const LATE_REMAINING_DAYS = 60;
+const MIN_HISTORY = 10;
+const MIN_LATER_PAYERS = 3;
 
 export interface OpenItemLike {
   kind: "RECEIVABLE" | "PAYABLE";
@@ -33,7 +37,36 @@ export interface OpenItemLike {
   categoryId: string | null;
 }
 
-export function scheduleOpenItems(items: OpenItemLike[], today: Date, delayDays: number): ForecastOneOff[] {
+function median(values: number[]): number {
+  const s = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+
+/** Zahlungsverzug einer bezahlten Rechnung in Tagen (pünktlich oder früher = 0). */
+export function delayInDays(dueDate: Date, paidDate: Date): number {
+  return Math.max(0, Math.round((startOfDayUTC(paidDate).getTime() - startOfDayUTC(dueDate).getTime()) / DAY));
+}
+
+/** Typischer Zahlungsverzug (Median, Tage) – nur zur Anzeige. null = keine Historie. */
+export function typicalDelayDays(history: number[]): number | null {
+  return history.length ? Math.round(median(history)) : null;
+}
+
+/**
+ * Wie viele Tage dauert es noch, bis eine seit `overdueDays` überfällige Forderung
+ * bezahlt wird? Median des Verzugs aller Rechnungen, die zu diesem Zeitpunkt
+ * ebenfalls noch offen waren, abzüglich der schon verstrichenen Tage.
+ */
+export function expectedRemainingDays(overdueDays: number, history: number[]): number {
+  if (history.length < MIN_HISTORY) return DEFAULT_REMAINING_DAYS;
+  const later = history.filter((d) => d > overdueDays);
+  if (later.length < MIN_LATER_PAYERS) return LATE_REMAINING_DAYS;
+  return Math.max(1, Math.round(median(later) - overdueDays));
+}
+
+/** delayHistory = Zahlungsverzug bezahlter Rechnungen in Tagen (siehe delayInDays). */
+export function scheduleOpenItems(items: OpenItemLike[], today: Date, delayHistory: number[]): ForecastOneOff[] {
   const t0 = startOfDayUTC(today);
   const out: ForecastOneOff[] = [];
   for (const i of items) {
@@ -51,17 +84,9 @@ export function scheduleOpenItems(items: OpenItemLike[], today: Date, delayDays:
     }
     const overdueDays = Math.round((t0.getTime() - due.getTime()) / DAY);
     if (overdueDays > OVERDUE_CUTOFF_DAYS) continue;
-    out.push({ date: addDays(t0, Math.max(0, Math.round(delayDays))), amount: signed, categoryId: i.categoryId });
+    out.push({ date: addDays(t0, expectedRemainingDays(overdueDays, delayHistory)), amount: signed, categoryId: i.categoryId });
   }
   return out;
-}
-
-/** Ø Zahlungsverzug (Tage) bezahlter Forderungen, 0–60; < 3 Werte → 14. */
-export function averageDelayDays(paid: { dueDate: Date; paidDate: Date }[]): number {
-  if (paid.length < 3) return DEFAULT_DELAY_DAYS;
-  const delays = paid.map((p) => Math.max(0, (startOfDayUTC(p.paidDate).getTime() - startOfDayUTC(p.dueDate).getTime()) / DAY));
-  const avg = delays.reduce((s, x) => s + x, 0) / delays.length;
-  return Math.min(60, Math.round(avg));
 }
 
 export interface BudgetLike {

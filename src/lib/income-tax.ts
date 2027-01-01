@@ -206,22 +206,25 @@ export interface ProfitProjectionInput {
   tradeTaxBookedYtd: number;
   /** Gewinnwirksamer Saldo je Monat nach der BWA (Ist bzw. Plan), Monate bwaMonth+1 … 12. */
   monthsAfterBwa: number[];
-  /** Pauschale Korrektur (z. B. erwartete Abschlussbuchungen). */
+  /** Pauschale Korrektur, gilt in beiden Varianten. */
   adjustment: number;
+  /** Erwartete, noch unsichere Abschlussbuchungen (negativ = gewinnmindernd). */
+  expectedClosing: number;
 }
 
 /**
  * Gewinn-Hochrechnung fürs Jahr (Cent).
- * low  = BWA + Folgemonate − restliche AfA + Korrektur (BWA so, wie gebucht)
- * high = low + in der BWA gebuchte Gewerbesteuer (steuerlich korrekt, pessimistisch)
+ * high = BWA + gebuchte Gewerbesteuer (nie abziehbar, § 4 Abs. 5b EStG)
+ *        + Folgemonate − restliche AfA + Korrektur (pessimistisch)
+ * low  = high + gewinnmindernde erwartete Abschlussbuchungen (günstig)
  */
 export function projectProfit(i: ProfitProjectionInput): { low: number; high: number; afaRest: number } {
   const remaining = Math.max(0, 12 - i.bwaMonth);
   const afaPerMonth = i.bwaMonth > 0 ? i.afaYtd / i.bwaMonth : (i.afaPerMonthFallback ?? 0);
   const afaRest = Math.round(afaPerMonth * remaining);
   const after = i.monthsAfterBwa.reduce((s, v) => s + v, 0);
-  const low = i.bwaResultYtd + after - afaRest + i.adjustment;
-  return { low, high: low + Math.max(0, i.tradeTaxBookedYtd), afaRest };
+  const high = i.bwaResultYtd + Math.max(0, i.tradeTaxBookedYtd) + after - afaRest + i.adjustment;
+  return { low: high + Math.min(0, i.expectedClosing), high, afaRest };
 }
 
 /**

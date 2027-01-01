@@ -445,6 +445,8 @@ model TaxProfile {
   prepaymentIncomeTax Int      @default(0) // festgesetzte ESt-VZ inkl. Soli/KiSt
   prepaymentTradeTax  Int      @default(0) // festgesetzte GewSt-VZ
   profitAdjustment    Int      @default(0) // pauschale Gewinnkorrektur (Abschluss)
+  expectedClosing     Int      @default(0) // erwartete Abschlussbuchungen, nur günstige Variante (negativ)
+  settled             Boolean  @default(false) // Bescheid da und bezahlt
   // Planposten "Nachzahlung (Schätzung)", der nach jeder Schätzung nachgeführt
   // wird – nur nach oben, nie unter settlementFloor (positiv, Cent).
   settlementPlannedItemId String?

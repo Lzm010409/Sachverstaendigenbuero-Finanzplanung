@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { scheduleOpenItems, budgetRestEvents, averageDelayDays } from "../plan-events";
+import { scheduleOpenItems, budgetRestEvents, expectedRemainingDays, typicalDelayDays } from "../plan-events";
 
 const d = (s: string) => new Date(`${s}T00:00:00.000Z`);
 const sum = (xs: { amount: number }[]) => xs.reduce((s, x) => s + x.amount, 0);
@@ -7,29 +7,35 @@ const sum = (xs: { amount: number }[]) => xs.reduce((s, x) => s + x.amount, 0);
 describe("scheduleOpenItems", () => {
   const today = d("2026-12-14");
 
+  // Zahlungsverzug bezahlter Rechnungen in Tagen (Historie).
+  const verzug = [0, 5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+
   it("nicht fällige Posten bleiben auf ihrem Fälligkeitsdatum, nur der offene Rest zählt", () => {
     const out = scheduleOpenItems(
       [{ kind: "RECEIVABLE", amount: 1000_00, paidAmount: 200_00, dueDate: d("2026-12-20"), categoryId: "c" }],
       today,
-      14,
+      verzug,
     );
     expect(out).toEqual([{ date: d("2026-12-20"), amount: 800_00, categoryId: "c" }]);
   });
 
-  it("Forderungen 1–90 Tage überfällig: Eingang heute + Ø Zahlungsverzug", () => {
+  it("überfällige Forderungen landen je nach Alter an verschiedenen Tagen statt gebündelt an einem", () => {
+    const faellig = ["2026-12-09", "2026-11-14", "2026-10-15"]; // 5, 30 und 60 Tage überfällig
     const out = scheduleOpenItems(
-      [{ kind: "RECEIVABLE", amount: 500_00, paidAmount: 0, dueDate: d("2026-11-30"), categoryId: null }],
+      faellig.map((x) => ({ kind: "RECEIVABLE" as const, amount: 100_00, paidAmount: 0, dueDate: d(x), categoryId: null })),
       today,
-      10,
+      verzug,
     );
-    expect(out).toEqual([{ date: d("2026-12-24"), amount: 500_00, categoryId: null }]);
+    // Median derer, die noch später zahlten: 55 / 70 / 85 Tage → noch 50 / 40 / 25 Tage
+    expect(out.map((x) => x.date)).toEqual([d("2027-02-02"), d("2027-01-23"), d("2027-01-08")]);
+    expect(sum(out)).toBe(300_00);
   });
 
   it("Forderungen über 90 Tage überfällig fließen nicht in die Prognose", () => {
     const out = scheduleOpenItems(
       [{ kind: "RECEIVABLE", amount: 500_00, paidAmount: 0, dueDate: d("2026-09-01"), categoryId: null }],
       today,
-      10,
+      verzug,
     );
     expect(out).toEqual([]);
   });
@@ -38,30 +44,38 @@ describe("scheduleOpenItems", () => {
     const out = scheduleOpenItems(
       [{ kind: "PAYABLE", amount: 80_00, paidAmount: 0, dueDate: d("2026-08-01"), categoryId: null }],
       today,
-      10,
+      verzug,
     );
     expect(out).toEqual([{ date: today, amount: -80_00, categoryId: null }]);
   });
 
   it("voll bezahlte Posten entfallen", () => {
     expect(
-      scheduleOpenItems([{ kind: "PAYABLE", amount: 80_00, paidAmount: 80_00, dueDate: today, categoryId: null }], today, 0),
+      scheduleOpenItems([{ kind: "PAYABLE", amount: 80_00, paidAmount: 80_00, dueDate: today, categoryId: null }], today, []),
     ).toEqual([]);
   });
 });
 
-describe("averageDelayDays", () => {
-  it("Mittel der Zahlungsverzüge, begrenzt auf 0–60 Tage", () => {
-    expect(
-      averageDelayDays([
-        { dueDate: d("2026-10-01"), paidDate: d("2026-10-11") },
-        { dueDate: d("2026-10-01"), paidDate: d("2026-10-21") },
-        { dueDate: d("2026-10-01"), paidDate: d("2026-09-25") }, // vorfristig = 0
-      ]),
-    ).toBe(10);
-  });
+describe("expectedRemainingDays", () => {
   it("zu wenig Historie: Standard 14 Tage", () => {
-    expect(averageDelayDays([{ dueDate: d("2026-10-01"), paidDate: d("2026-10-03") }])).toBe(14);
+    expect(expectedRemainingDays(10, [20, 30])).toBe(14);
+  });
+  it("kaum jemand zahlte so spät noch: vorsichtig 60 Tage", () => {
+    expect(expectedRemainingDays(80, [0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 85])).toBe(60);
+  });
+  it("einzelne Ausreißer verschieben die Erwartung nicht", () => {
+    const normal = [1, 2, 3, 4, 5, 10, 12, 14, 16, 18, 20];
+    expect(expectedRemainingDays(5, [...normal, 900])).toBe(expectedRemainingDays(5, [...normal, 22]));
+  });
+  it("liegt immer in der Zukunft", () => {
+    expect(expectedRemainingDays(9, [10, 10, 10, 10, 10, 10, 10, 10, 10, 10])).toBe(1);
+  });
+});
+
+describe("typicalDelayDays", () => {
+  it("Median, ohne Historie null", () => {
+    expect(typicalDelayDays([0, 10, 20, 400])).toBe(15);
+    expect(typicalDelayDays([])).toBeNull();
   });
 });
 

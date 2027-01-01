@@ -5,12 +5,13 @@ import { getPlanningSettings } from "./planning";
 import { getSevdeskToken } from "./settings";
 import { fetchVatEntries } from "./sevdesk";
 import { addMonths, todayUTC } from "./dates";
+import { vatDueDate } from "./tax-reserve";
 
 export interface VatPeriod {
   label: string; // "Jul 2026"
   periodStart: Date;
   periodEnd: Date; // exklusiv
-  dueDate: Date; // Fälligkeit der Voranmeldung (10. des Folgemonats)
+  dueDate: Date; // Fälligkeit der Voranmeldung (siehe vatDueDate)
   vatOnRevenue: number; // USt auf Erlöse (Cent)
   vatOnCost: number; // Vorsteuer (Cent)
   vatPayable: number; // Zahllast (Cent, positiv = zahlen)
@@ -25,15 +26,19 @@ const monthKey = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 
  * USt-Zahllast je Voranmeldungszeitraum. Bevorzugt echte sevDesk-Steuerbeträge
  * (nur Belege/Rechnungen in EUR mit MwSt > 0); ohne Token wird aus den gebuchten
  * Umsätzen bei einheitlichem Satz geschätzt. Standard-Zyklus: monatlich.
+ * Abgelaufene Zeiträume, deren Zahlung noch ansteht, sind immer enthalten –
+ * auch wenn periodsBack kleiner ist.
  */
 export const getVatForecast = cache(async (periodsBack = 2, periodsForward = 2): Promise<{
   ratePercent: number;
   cycle: "monthly" | "quarterly";
   basis: "soll" | "ist";
+  /** Dauerfristverlängerung aktiv. */
+  extension: boolean;
   source: "sevdesk" | "geschätzt";
   periods: VatPeriod[];
 }> => {
-  const { vatRatePercent, vatCycle, vatBasis } = await getPlanningSettings();
+  const { vatRatePercent, vatCycle, vatBasis, vatExtension } = await getPlanningSettings();
   const today = todayUTC();
   const stepMonths = vatCycle === "monthly" ? 1 : 3;
   const curMonth = today.getUTCMonth();
@@ -57,10 +62,11 @@ export const getVatForecast = cache(async (periodsBack = 2, periodsForward = 2):
   const incomeIds = new Set(categories.filter((c) => c.kind === "INCOME").map((c) => c.id));
 
   const periods: VatPeriod[] = [];
-  for (let i = -periodsBack; i <= periodsForward; i++) {
+  const back = Math.max(periodsBack, vatCycle === "monthly" && vatExtension ? 2 : 1);
+  for (let i = -back; i <= periodsForward; i++) {
     const periodStart = addMonths(base, i * stepMonths);
     const periodEnd = addMonths(periodStart, stepMonths);
-    const dueDate = new Date(Date.UTC(periodEnd.getUTCFullYear(), periodEnd.getUTCMonth(), 10));
+    const dueDate = vatDueDate(periodEnd, vatExtension);
 
     let vatOnRevenue = 0;
     let vatOnCost = 0;
@@ -104,5 +110,5 @@ export const getVatForecast = cache(async (periodsBack = 2, periodsForward = 2):
       paid: dueDate < today,
     });
   }
-  return { ratePercent: vatRatePercent, cycle: vatCycle, basis: vatBasis, source: vat ? "sevdesk" : "geschätzt", periods };
+  return { ratePercent: vatRatePercent, cycle: vatCycle, basis: vatBasis, extension: vatExtension, source: vat ? "sevdesk" : "geschätzt", periods };
 });

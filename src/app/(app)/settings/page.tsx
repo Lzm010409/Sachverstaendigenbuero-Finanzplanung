@@ -143,6 +143,13 @@ export default async function SettingsPage() {
             <p className="mt-1 text-xs text-slate-400">Ist = USt entsteht erst bei Zahlung.</p>
           </div>
           <div>
+            <label className="label">Dauerfristverlängerung</label>
+            <select name="vatExtension" defaultValue={String(plan.vatExtension)} className="input">
+              <option value="false">nein (fällig am 10. des Folgemonats)</option>
+              <option value="true">ja (fällig einen Monat später)</option>
+            </select>
+          </div>
+          <div>
             <label className="label">Digest-E-Mail</label>
             <input name="notifyEmail" defaultValue={plan.notifyEmail ?? ""} className="input" type="email" placeholder="name@firma.de" />
           </div>

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  fetchInvoices,
   fetchOpenInvoices,
   fetchOpenVouchers,
   fetchTransactions,
@@ -40,6 +41,25 @@ describe("sevDesk mapTransaction", () => {
     expect(mapTransaction({ amount: "10", valueDate: "2026-01-01" })).toBeNull();
     expect(mapTransaction({ id: "1", amount: "abc", valueDate: "2026-01-01" })).toBeNull();
     expect(mapTransaction({ id: "1", amount: "10" })).toBeNull();
+  });
+});
+
+describe("sevDesk Zahldaten", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("bezahlte Rechnungen kommen mit echtem Zahl- und Rechnungsdatum, offene mit Rechnungsdatum", async () => {
+    mockSevObjects([
+      { id: "1", status: "1000", sumGross: "100.00", paidAmount: 100, invoiceDate: "2026-10-01T00:00:00+02:00", payDate: "2026-10-25T00:00:00+02:00", timeToPay: "14" },
+      { id: "2", status: "200", sumGross: "50.00", paidAmount: 0, invoiceDate: "2026-12-01T00:00:00+01:00", timeToPay: "14" },
+      { id: "3", status: "100", sumGross: "70.00", invoiceDate: "2026-12-01T00:00:00+01:00" }, // Entwurf
+      { id: "4", status: "1000", sumGross: "80.00", paidAmount: 80, invoiceDate: "2026-10-01T00:00:00+02:00", payDate: null },
+    ]);
+    const r = await fetchInvoices("t");
+    expect(r.paid.map((p) => [p.externalId, isoDate(p.issueDate!), p.paidDate && isoDate(p.paidDate)])).toEqual([
+      ["1", "2026-10-01", "2026-10-25"],
+      ["4", "2026-10-01", null],
+    ]);
+    expect(r.open.map((o) => [o.externalId, isoDate(o.issueDate!), isoDate(o.dueDate)])).toEqual([["2", "2026-12-01", "2026-12-15"]]);
   });
 });
 

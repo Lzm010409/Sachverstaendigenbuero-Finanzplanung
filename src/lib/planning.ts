@@ -1,8 +1,8 @@
 import { getSettings } from "./settings";
-import { getForecast, getReceivableDelayDays, getTotalBalanceCents, INCLUDED_ACCOUNT } from "./queries";
-import { OVERDUE_CUTOFF_DAYS } from "./plan-events";
+import { getForecast, getReceivableDelayHistory, getTotalBalanceCents, INCLUDED_ACCOUNT } from "./queries";
+import { OVERDUE_CUTOFF_DAYS, scheduleOpenItems, typicalDelayDays } from "./plan-events";
 import { prisma } from "./db";
-import { addDays, isoDate, todayUTC } from "./dates";
+import { addDays, isoDate, isoWeek, todayUTC } from "./dates";
 import type { ForecastResult } from "./forecast";
 
 export interface PlanningSettings {
@@ -10,11 +10,13 @@ export interface PlanningSettings {
   vatRatePercent: number;
   vatCycle: "monthly" | "quarterly";
   vatBasis: "soll" | "ist"; // Soll- (nach Rechnungsdatum) oder Ist-Versteuerung (nach Zahldatum)
+  /** Dauerfristverlängerung: Voranmeldung und Zahlung einen Monat später. */
+  vatExtension: boolean;
   notifyEmail: string | null;
 }
 
 export async function getPlanningSettings(): Promise<PlanningSettings> {
-  const s = await getSettings(["liquidity.minThreshold", "tax.vatRate", "tax.vatCycle", "tax.vatBasis", "notify.email"]);
+  const s = await getSettings(["liquidity.minThreshold", "tax.vatRate", "tax.vatCycle", "tax.vatBasis", "tax.vatExtension", "notify.email"]);
   return {
     minLiquidityCents: Number(s["liquidity.minThreshold"] ?? 0) || 0,
     vatRatePercent: s["tax.vatRate"] != null ? Number(s["tax.vatRate"]) : 19,
@@ -22,6 +24,7 @@ export async function getPlanningSettings(): Promise<PlanningSettings> {
     vatCycle: s["tax.vatCycle"] === "quarterly" ? "quarterly" : "monthly",
     // Standard: Soll-Versteuerung (nach Rechnungs-/Belegdatum).
     vatBasis: s["tax.vatBasis"] === "ist" ? "ist" : "soll",
+    vatExtension: s["tax.vatExtension"] === "true",
     notifyEmail: s["notify.email"] || null,
   };
 }
@@ -59,19 +62,10 @@ export interface WeekBucket {
   inflowPlanned: number;
   outflowRealized: number; // positiv
   outflowPlanned: number; // positiv
-  overdueInflow: number; // Anteil aus überfälligen Forderungen (bis 90 Tage, mit Ø Verzug eingeplant; in inflowPlanned enthalten)
+  overdueInflow: number; // Anteil aus überfälligen Forderungen (bis 90 Tage, je nach Alter eingeplant; in inflowPlanned enthalten)
   net: number;
   endLiquidity: number;
   belowThreshold: boolean;
-}
-
-function isoWeek(d: Date): number {
-  const date = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
-  const day = (date.getUTCDay() + 6) % 7; // Mo=0
-  date.setUTCDate(date.getUTCDate() - day + 3);
-  const firstThursday = new Date(Date.UTC(date.getUTCFullYear(), 0, 4));
-  const diff = (date.getTime() - firstThursday.getTime()) / 86_400_000;
-  return 1 + Math.round((diff - ((firstThursday.getUTCDay() + 6) % 7) + 3) / 7);
 }
 
 /**
@@ -87,15 +81,15 @@ export async function getWeeklyForecast(
   weeks: WeekBucket[];
   /** Überfällige Forderungen > 90 Tage – bewusst NICHT eingeplant (Risiko). */
   overdueExcluded: number;
-  /** Ø Zahlungsverzug, mit dem überfällige Forderungen eingeplant werden (Tage). */
-  delayDays: number;
+  /** Typischer Zahlungsverzug (Median, Tage); null = keine Historie. */
+  typicalDelay: number | null;
 }> {
   const days = weeks * 7 + 7;
   const today = todayUTC();
   const mondayOffset = (today.getUTCDay() + 6) % 7;
   const firstMonday = addDays(today, -mondayOffset);
 
-  const [forecast, currentBalance, weekTxs, overdueItems, delayDays] = await Promise.all([
+  const [forecast, currentBalance, weekTxs, overdueItems, delayHistory] = await Promise.all([
     getForecast(days, scenarioId),
     getTotalBalanceCents(),
     // Bereits gebuchte Umsätze der laufenden Woche (Montag bis heute) = realisiert.
@@ -103,13 +97,13 @@ export async function getWeeklyForecast(
       where: { bookingDate: { gte: firstMonday, lte: today }, account: INCLUDED_ACCOUNT },
       select: { amount: true },
     }),
-    // Überfällige offene Forderungen: bis 90 Tage mit Ø Verzug eingeplant,
+    // Überfällige offene Forderungen: bis 90 Tage je nach Alter eingeplant,
     // älter nicht eingeplant (siehe plan-events.ts).
     prisma.openItem.findMany({
       where: { paid: false, kind: "RECEIVABLE", dueDate: { lt: today } },
-      select: { amount: true, paidAmount: true, dueDate: true },
+      select: { kind: true, amount: true, paidAmount: true, dueDate: true, categoryId: true },
     }),
-    getReceivableDelayDays(),
+    getReceivableDelayHistory(),
   ]);
 
   const byDate = new Map(forecast.points.map((p) => [p.date, p]));
@@ -122,15 +116,11 @@ export async function getWeeklyForecast(
     else realizedOut += -t.amount;
   }
   const cutoff = addDays(today, -OVERDUE_CUTOFF_DAYS).getTime();
-  let overdueIncluded = 0;
-  let overdueExcluded = 0;
-  for (const i of overdueItems) {
-    const rest = Math.max(0, i.amount - i.paidAmount);
-    if (i.dueDate.getTime() < cutoff) overdueExcluded += rest;
-    else overdueIncluded += rest;
-  }
-  // In dieser Woche landen die eingeplanten Überfälligen (heute + Ø Verzug).
-  const overdueLandsOn = addDays(today, delayDays).getTime();
+  const overdueExcluded = overdueItems
+    .filter((i) => i.dueDate.getTime() < cutoff)
+    .reduce((s, i) => s + Math.max(0, i.amount - i.paidAmount), 0);
+  // Dieselbe Terminierung wie in der Prognose, hier nur zur Anzeige je Woche.
+  const overdueEvents = scheduleOpenItems(overdueItems, today, delayHistory);
 
   // Der Walk beginnt am Wochenanfang: currentBalance abzüglich der bereits in
   // dieser Woche gebuchten (realisierten) Netto-Bewegung.
@@ -170,12 +160,13 @@ export async function getWeeklyForecast(
       inflowPlanned: plannedIn,
       outflowRealized: rOut,
       outflowPlanned: plannedOut,
-      overdueInflow:
-        overdueLandsOn >= start.getTime() && overdueLandsOn < addDays(start, 7).getTime() ? overdueIncluded : 0,
+      overdueInflow: overdueEvents
+        .filter((o) => o.date.getTime() >= start.getTime() && o.date.getTime() < addDays(start, 7).getTime())
+        .reduce((s, o) => s + o.amount, 0),
       net,
       endLiquidity,
       belowThreshold: thresholdCents > 0 && endLiquidity < thresholdCents,
     });
   }
-  return { startBalance: currentBalance, weeks: buckets, overdueExcluded, delayDays };
+  return { startBalance: currentBalance, weeks: buckets, overdueExcluded, typicalDelay: typicalDelayDays(delayHistory) };
 }

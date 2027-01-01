@@ -12,13 +12,14 @@ import {
 import {
   fetchAccountBalanceCents,
   fetchCheckAccounts,
-  fetchOpenInvoices,
+  fetchInvoices,
   fetchOpenVouchers,
   fetchTransactions,
 } from "@/lib/sevdesk";
 import { fetchOrganizations, fetchPersons } from "@/lib/pipedrive";
 import { importHash } from "@/lib/import/hash";
 import { categorize, toMatchableRule } from "@/lib/categorize";
+import { paymentDateUpdates } from "@/lib/open-item-payments";
 
 export async function toggleIntegration(formData: FormData) {
   const name = String(formData.get("name") ?? "");
@@ -217,12 +218,14 @@ export async function syncSevdeskDocuments(): Promise<SevdeskDocsResult> {
   const excludeRecurring = (await getSetting("sevdesk.excludeRecurring")) !== "false";
 
   let items;
+  let paidInvoices;
   try {
     const [invoices, vouchers] = await Promise.all([
-      fetchOpenInvoices(token),
+      fetchInvoices(token),
       fetchOpenVouchers(token, { excludeRecurring }),
     ]);
-    items = [...invoices, ...vouchers];
+    items = [...invoices.open, ...vouchers];
+    paidInvoices = invoices.paid;
   } catch (e) {
     return { error: `Beleg-Sync fehlgeschlagen: ${(e as Error).message}` };
   }
@@ -232,7 +235,7 @@ export async function syncSevdeskDocuments(): Promise<SevdeskDocsResult> {
   // wiederholten Syncs).
   const existingItems = await prisma.openItem.findMany({
     where: { source: { in: ["sevdesk-invoice", "sevdesk-voucher"] } },
-    select: { id: true, source: true, externalId: true, kind: true, counterparty: true, reference: true, amount: true, paidAmount: true, dueDate: true, reminderLevel: true, paid: true },
+    select: { id: true, source: true, externalId: true, kind: true, counterparty: true, reference: true, amount: true, paidAmount: true, issueDate: true, dueDate: true, reminderLevel: true, paid: true, paidDate: true },
   });
   const byKey = new Map(existingItems.map((e) => [`${e.source}:${e.externalId}`, e]));
 
@@ -257,7 +260,7 @@ export async function syncSevdeskDocuments(): Promise<SevdeskDocsResult> {
       await prisma.openItem.create({
         data: {
           kind: it.kind, counterparty: clipped, reference: it.reference,
-          amount: it.amountCents, paidAmount: it.paidAmountCents, dueDate: it.dueDate,
+          amount: it.amountCents, paidAmount: it.paidAmountCents, issueDate: it.issueDate, dueDate: it.dueDate,
           reminderLevel: it.reminderLevel,
           externalId: it.externalId, source: it.source, note: "sevDesk",
         },
@@ -266,13 +269,13 @@ export async function syncSevdeskDocuments(): Promise<SevdeskDocsResult> {
       const changed =
         cur.kind !== it.kind || cur.counterparty !== clipped || cur.reference !== it.reference ||
         cur.amount !== it.amountCents || cur.paidAmount !== it.paidAmountCents ||
-        cur.dueDate.getTime() !== it.dueDate.getTime() || cur.reminderLevel !== it.reminderLevel || cur.paid;
+        cur.issueDate?.getTime() !== it.issueDate?.getTime() || cur.dueDate.getTime() !== it.dueDate.getTime() || cur.reminderLevel !== it.reminderLevel || cur.paid;
       if (changed) {
         await prisma.openItem.update({
           where: { id: cur.id },
           data: {
             kind: it.kind, counterparty: clipped, reference: it.reference,
-            amount: it.amountCents, paidAmount: it.paidAmountCents, dueDate: it.dueDate,
+            amount: it.amountCents, paidAmount: it.paidAmountCents, issueDate: it.issueDate, dueDate: it.dueDate,
             reminderLevel: it.reminderLevel, paid: false,
           },
         });
@@ -288,12 +291,23 @@ export async function syncSevdeskDocuments(): Promise<SevdeskDocsResult> {
     .filter((e) => !seen.has(`${e.source}:${e.externalId}`))
     .map((e) => e.id);
   let closed = 0;
+  const closedAt = new Date();
   if (toClose.length) {
     const r = await prisma.openItem.updateMany({
       where: { id: { in: toClose } },
-      data: { paid: true, paidDate: new Date() },
+      data: { paid: true, paidDate: closedAt },
     });
     closed = r.count;
+  }
+
+  // Zahl- und Rechnungsdatum aus sevDesk nachtragen (auch bei früher
+  // geschlossenen Posten) – Grundlage für Zahlungsverzug und DSO.
+  const closedIds = new Set(toClose);
+  const paidItems = existingItems
+    .filter((e) => !seen.has(`${e.source}:${e.externalId}`))
+    .map((e) => (closedIds.has(e.id) ? { ...e, paid: true, paidDate: closedAt } : e));
+  for (const u of paymentDateUpdates(paidItems, paidInvoices)) {
+    await prisma.openItem.update({ where: { id: u.id }, data: { paidDate: u.paidDate, issueDate: u.issueDate } });
   }
 
   const now = new Date().toISOString();

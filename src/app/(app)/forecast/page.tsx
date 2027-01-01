@@ -18,10 +18,10 @@ export default async function ForecastPage({
     getPlanningSettings(),
     prisma.scenario.findMany({ orderBy: { name: "asc" } }),
   ]);
-  const { weeks: buckets, overdueExcluded, delayDays } = await getWeeklyForecast(weeks, sp.s || undefined, planning.minLiquidityCents);
+  const { weeks: buckets, overdueExcluded, typicalDelay } = await getWeeklyForecast(weeks, sp.s || undefined, planning.minLiquidityCents);
 
   const lowest = buckets.reduce((min, b) => (b.endLiquidity < min.endLiquidity ? b : min), buckets[0]);
-  const overdueWeek = buckets.find((b) => b.overdueInflow > 0);
+  const overduePlanned = buckets.reduce((s, b) => s + b.overdueInflow, 0);
 
   return (
     <div className="space-y-6">
@@ -52,14 +52,15 @@ export default async function ForecastPage({
         </form>
       </div>
 
-      {(overdueWeek || overdueExcluded > 0) && (
+      {(overduePlanned > 0 || overdueExcluded > 0) && (
         <div className="card flex items-start gap-3 border-sky-200 bg-sky-50 text-sm text-sky-900">
           <span className="text-xl">ℹ️</span>
           <div>
-            {overdueWeek && (
+            {overduePlanned > 0 && (
               <>
-                <strong>{formatCents(overdueWeek.overdueInflow)}</strong> aus überfälligen Forderungen (bis 90 Tage)
-                sind mit dem Ø Zahlungsverzug von {delayDays} Tagen in {overdueWeek.label.split(" · ")[0]} eingeplant.{" "}
+                <strong>{formatCents(overduePlanned)}</strong> aus überfälligen Forderungen (bis 90 Tage) sind über
+                die Wochen verteilt eingeplant, je nach Alter der Rechnung und bisherigem Zahlungsverhalten
+                {typicalDelay !== null && <> (typischer Verzug: {typicalDelay} Tage)</>}.{" "}
               </>
             )}
             {overdueExcluded > 0 && (
@@ -151,7 +152,7 @@ export default async function ForecastPage({
       </div>
       <p className="text-xs text-slate-400">
         Start + Netto = Ende (verankert am aktuellen Kontostand). Basis: gebuchte Salden + Planposten +
-        offene Posten (fälligkeitsgenau) und Restbudgets; überfällige Forderungen bis 90 Tage mit Ø Zahlungsverzug, ältere gar nicht.
+        offene Posten (fälligkeitsgenau) und Restbudgets; überfällige Forderungen bis 90 Tage je nach Alter verteilt, ältere gar nicht.
       </p>
     </div>
   );

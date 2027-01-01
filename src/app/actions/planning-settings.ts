@@ -26,6 +26,9 @@ export async function savePlanningSettings(formData: FormData): Promise<void> {
     const v = String(formData.get("vatBasis") ?? "");
     if (["soll", "ist"].includes(v)) entries["tax.vatBasis"] = v;
   }
+  if (formData.has("vatExtension")) {
+    entries["tax.vatExtension"] = formData.get("vatExtension") === "true" ? "true" : "false";
+  }
   if (formData.has("notifyEmail")) {
     entries["notify.email"] = String(formData.get("notifyEmail") ?? "").trim();
   }
